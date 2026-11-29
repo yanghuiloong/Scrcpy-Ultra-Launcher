@@ -6,6 +6,7 @@ __pycache__/
 build/
 dist/
 *.spec
+!scrcpy.spec
 
 # --- 忽略 VS Code 配置文件 ---
 .vscode/
@@ -23,6 +24,7 @@ dist/
 *.rar
 
 # --- 忽略虚拟环境 (如果有) ---
+.venv/
 venv/
 env/
 .env

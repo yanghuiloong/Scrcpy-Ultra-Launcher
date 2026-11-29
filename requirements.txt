@@ -1,0 +1,7 @@
+# Scrcpy Ultra Launcher dependencies (Python 3.10+)
+# Recommended: install inside an isolated virtual environment (.venv)
+PySide6-Fluent-Widgets[full]>=1.10.0
+psutil>=6.0.0
+pillow>=10.0.0
+packaging>=24.0
+pyinstaller>=6.10.0

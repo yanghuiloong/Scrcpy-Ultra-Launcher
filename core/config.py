@@ -1,0 +1,342 @@
+"""Configuration model, defaults, backward-compatible loading, and persistence."""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+RESOLUTION_OPTIONS: list[str] = [
+    "Native",
+    "4K (3840)",
+    "3K (3200)",
+    "2K (2560)",
+    "1080P (1920)",
+    "720P (1280)",
+]
+
+FPS_OPTIONS: list[str] = [
+    "165 fps",
+    "144 fps",
+    "120 fps",
+    "90 fps",
+    "60 fps",
+    "30 fps",
+]
+
+CODEC_H265 = "H.265 (High Quality - 推荐)"
+CODEC_H264 = "H.264 (Low Latency)"
+CODEC_AV1 = "AV1 (需手机芯片支持硬编)"
+
+CODEC_OPTIONS: list[str] = [
+    CODEC_H265,
+    CODEC_H264,
+    CODEC_AV1,
+]
+
+POSITION_OPTIONS: list[str] = [
+    "center",
+    "top-left",
+    "top-right",
+]
+
+THEME_OPTIONS: list[str] = [
+    "auto",
+    "light",
+    "dark",
+]
+
+BITRATE_MIN = 4
+BITRATE_MAX = 100
+MAX_WIRELESS_HISTORY = 15
+
+
+def normalize_codec(value: str) -> str:
+    """Normalize legacy or short codec strings to canonical option values."""
+    if not isinstance(value, str):
+        return CODEC_H265
+    upper = value.upper()
+    if "H.265" in upper or "H265" in upper or "HEVC" in upper:
+        return CODEC_H265
+    if "H.264" in upper or "H264" in upper or "AVC" in upper:
+        return CODEC_H264
+    if "AV1" in upper:
+        return CODEC_AV1
+    return CODEC_H265
+
+
+def codec_to_cli(value: str) -> str:
+    """Convert display/canonical codec value to scrcpy --video-codec flag."""
+    upper = (value or "").upper()
+    if "AV1" in upper:
+        return "av1"
+    if "H.264" in upper or "H264" in upper:
+        return "h264"
+    return "h265"
+
+
+def normalize_resolution(value: str) -> str:
+    """Normalize resolution string to a valid RESOLUTION_OPTIONS entry."""
+    if isinstance(value, str) and value in RESOLUTION_OPTIONS:
+        return value
+    return "1080P (1920)"
+
+
+def normalize_fps(value: str) -> str:
+    """Normalize FPS string to a valid FPS_OPTIONS entry."""
+    if isinstance(value, str) and value in FPS_OPTIONS:
+        return value
+    return "60 fps"
+
+
+def normalize_bitrate(value: Any) -> int:
+    """Clamp bitrate to [BITRATE_MIN, BITRATE_MAX]."""
+    try:
+        iv = int(value)
+    except (TypeError, ValueError):
+        return 16
+    return max(BITRATE_MIN, min(BITRATE_MAX, iv))
+
+
+def normalize_position(value: str) -> str:
+    """Normalize window position key."""
+    if isinstance(value, str) and value in POSITION_OPTIONS:
+        return value
+    return "center"
+
+
+def normalize_theme(value: str) -> str:
+    """Normalize theme mode key."""
+    if isinstance(value, str) and value.lower() in THEME_OPTIONS:
+        return value.lower()
+    return "auto"
+
+
+def normalize_language(value: str) -> str:
+    """Normalize language code to 'zh' or 'en'."""
+    if isinstance(value, str) and value.lower().startswith("en"):
+        return "en"
+    return "zh"
+
+
+def normalize_wireless_address(raw: str) -> str:
+    """Normalize an IP or IP:Port string; defaults to port 5555 when omitted."""
+    cleaned = (raw or "").strip()
+    if not cleaned:
+        return ""
+    if ":" in cleaned:
+        return cleaned
+    return f"{cleaned}:5555"
+
+
+def extract_ip_from_address(address: str) -> str:
+    """Extract the host/IP portion from 'IP:Port' or 'IP'."""
+    cleaned = (address or "").strip()
+    if ":" in cleaned:
+        return cleaned.rsplit(":", 1)[0]
+    return cleaned
+
+
+@dataclass
+class AppConfig:
+    """Launcher configuration state with backward-compatible field names."""
+
+    # Stream parameters (original keys)
+    resolution: str = "1080P (1920)"
+    fps: str = "60 fps"
+    bitrate: int = 16
+    codec: str = CODEC_H265
+
+    # Mirroring behavior (original + newly persisted keys)
+    stay_awake: bool = True
+    auto_exit_on_close: bool = False
+    screen_off: bool = False
+    borderless: bool = True  # Default enabled per requirement
+    window_position: str = "center"
+    show_log_on_start: bool = True
+    print_fps: bool = False
+    altsnap_enabled: bool = True
+
+    # Wireless & history
+    last_ip: str = ""
+    wireless_history: list[dict[str, str]] = field(default_factory=list)
+
+    # UI preferences
+    language: str = "zh"
+    theme_mode: str = "auto"
+    show_tutorial: bool = True
+    user_has_custom_settings: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize configuration to a JSON-compatible dictionary."""
+        return {
+            "resolution": self.resolution,
+            "fps": self.fps,
+            "bitrate": self.bitrate,
+            "codec": self.codec,
+            "stay_awake": self.stay_awake,
+            "auto_exit_on_close": self.auto_exit_on_close,
+            "screen_off": self.screen_off,
+            "borderless": self.borderless,
+            "window_position": self.window_position,
+            "show_log_on_start": self.show_log_on_start,
+            "print_fps": self.print_fps,
+            "altsnap_enabled": self.altsnap_enabled,
+            "last_ip": self.last_ip,
+            "wireless_history": self.wireless_history,
+            "language": self.language,
+            "theme_mode": self.theme_mode,
+            "show_tutorial": self.show_tutorial,
+            "user_has_custom_settings": self.user_has_custom_settings,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> AppConfig:
+        """Create AppConfig from raw JSON data, preserving backward compatibility.
+
+        NOTE: Legacy config.json files lacked the `borderless` key because the old
+        CustomTkinter version never persisted it. Missing `borderless` therefore
+        defaults cleanly to True.
+        """
+        if not isinstance(data, dict):
+            return cls()
+
+        last_ip = str(data.get("last_ip", "") or "").strip()
+
+        raw_history = data.get("wireless_history", [])
+        history: list[dict[str, str]] = []
+        if isinstance(raw_history, list):
+            seen: set[str] = set()
+            for item in raw_history:
+                if isinstance(item, dict) and item.get("address"):
+                    addr = normalize_wireless_address(str(item["address"]))
+                    if addr and addr not in seen:
+                        seen.add(addr)
+                        history.append(
+                            {
+                                "address": addr,
+                                "name": str(item.get("name", "") or "").strip(),
+                                "last_connected": str(item.get("last_connected", "") or "").strip(),
+                            }
+                        )
+                elif isinstance(item, str) and item.strip():
+                    addr = normalize_wireless_address(item)
+                    if addr and addr not in seen:
+                        seen.add(addr)
+                        history.append({"address": addr, "name": "", "last_connected": ""})
+
+        # Seed history from legacy last_ip if no history was stored yet
+        if last_ip and not history:
+            history.append(
+                {
+                    "address": normalize_wireless_address(last_ip),
+                    "name": "",
+                    "last_connected": "",
+                }
+            )
+
+        return cls(
+            resolution=normalize_resolution(data.get("resolution", "1080P (1920)")),
+            fps=normalize_fps(data.get("fps", "60 fps")),
+            bitrate=normalize_bitrate(data.get("bitrate", 16)),
+            codec=normalize_codec(data.get("codec", CODEC_H265)),
+            stay_awake=bool(data.get("stay_awake", True)),
+            auto_exit_on_close=bool(data.get("auto_exit_on_close", False)),
+            screen_off=bool(data.get("screen_off", False)),
+            borderless=bool(data.get("borderless", True)),
+            window_position=normalize_position(data.get("window_position", "center")),
+            show_log_on_start=bool(data.get("show_log_on_start", True)),
+            print_fps=bool(data.get("print_fps", False)),
+            altsnap_enabled=bool(data.get("altsnap_enabled", True)),
+            last_ip=last_ip,
+            wireless_history=history[:MAX_WIRELESS_HISTORY],
+            language=normalize_language(data.get("language", "zh")),
+            theme_mode=normalize_theme(data.get("theme_mode", "auto")),
+            show_tutorial=bool(data.get("show_tutorial", True)),
+            user_has_custom_settings=bool(data.get("user_has_custom_settings", False)),
+        )
+
+
+class ConfigManager:
+    """Loads and atomically persists AppConfig to config.json."""
+
+    def __init__(self, config_path: Path) -> None:
+        self.config_path = config_path
+
+    def load(self) -> AppConfig:
+        """Load config.json or return defaults if absent/unreadable."""
+        if not self.config_path.is_file():
+            return AppConfig()
+        try:
+            with self.config_path.open("r", encoding="utf-8") as fh:
+                raw = json.load(fh)
+            return AppConfig.from_dict(raw)
+        except Exception:
+            return AppConfig()
+
+    def save(self, config: AppConfig) -> bool:
+        """Persist configuration atomically to avoid corruption."""
+        tmp_path = self.config_path.with_suffix(".json.tmp")
+        try:
+            payload = json.dumps(config.to_dict(), indent=2, ensure_ascii=False)
+            with tmp_path.open("w", encoding="utf-8") as fh:
+                fh.write(payload)
+            os.replace(tmp_path, self.config_path)
+            return True
+        except Exception:
+            try:
+                if tmp_path.exists():
+                    tmp_path.unlink()
+            except Exception:
+                pass
+            return False
+
+    @staticmethod
+    def record_wireless_connection(
+        config: AppConfig,
+        address: str,
+        device_name: str = "",
+    ) -> None:
+        """Add or refresh a wireless device record and sync last_ip."""
+        normalized = normalize_wireless_address(address)
+        if not normalized:
+            return
+
+        config.last_ip = extract_ip_from_address(normalized)
+        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+
+        existing_name = ""
+        filtered: list[dict[str, str]] = []
+        for item in config.wireless_history:
+            if item.get("address") == normalized:
+                existing_name = item.get("name", "")
+            else:
+                filtered.append(item)
+
+        final_name = device_name.strip() or existing_name
+        filtered.insert(
+            0,
+            {
+                "address": normalized,
+                "name": final_name,
+                "last_connected": timestamp,
+            },
+        )
+        config.wireless_history = filtered[:MAX_WIRELESS_HISTORY]
+
+    @staticmethod
+    def remove_wireless_record(config: AppConfig, address: str) -> None:
+        """Delete a saved wireless history entry and clear last_ip if matching."""
+        normalized = normalize_wireless_address(address)
+        config.wireless_history = [
+            item for item in config.wireless_history if item.get("address") != normalized
+        ]
+        if config.last_ip and normalize_wireless_address(config.last_ip) == normalized:
+            config.last_ip = (
+                extract_ip_from_address(config.wireless_history[0]["address"])
+                if config.wireless_history
+                else ""
+            )
