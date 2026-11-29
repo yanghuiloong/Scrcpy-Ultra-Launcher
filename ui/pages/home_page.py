@@ -43,6 +43,7 @@ from ui.components.cards import (
     HairlineDivider,
     InlineBanner,
     PageHeader,
+    SliderScaleBar,
     StatusPill,
     SwitchSettingRow,
 )
@@ -323,14 +324,14 @@ class HomePage(QWidget):
         self._bitrate_slider.valueChanged.connect(self._on_bitrate_changed)
         self._video_card.body_layout.addWidget(self._bitrate_slider)
 
-        ticks_row = QHBoxLayout()
-        for tick_text in ("4 Mbps", "20 Mbps", "60 Mbps", "100 Mbps"):
-            lbl = QLabel(tick_text, self._video_card)
-            lbl.setObjectName("MutedCaption")
-            ticks_row.addWidget(lbl)
-            if tick_text != "100 Mbps":
-                ticks_row.addStretch(1)
-        self._video_card.body_layout.addLayout(ticks_row)
+        self._bitrate_scale = SliderScaleBar(
+            self._bitrate_slider,
+            ticks=[4, 20, 40, 60, 80, 100],
+            unit="Mbps",
+            parent=self._video_card,
+        )
+        self._bitrate_scale.tick_clicked.connect(self._bitrate_slider.setValue)
+        self._video_card.body_layout.addWidget(self._bitrate_scale)
 
         self._content_layout.addWidget(self._video_card)
 
@@ -448,6 +449,7 @@ class HomePage(QWidget):
             self._codec_chips.set_selected(norm_codec)
             self._av1_banner.setVisible("AV1" in norm_codec.upper())
             self._bitrate_slider.setValue(int(config.bitrate))
+            self._bitrate_scale.set_current_value(int(config.bitrate))
             self._bitrate_pill.set_state(f"{int(config.bitrate)} Mbps")
             self._pos_chips.set_selected(config.window_position)
 
@@ -735,6 +737,7 @@ class HomePage(QWidget):
 
     def _on_bitrate_changed(self, value: int) -> None:
         self._bitrate_pill.set_state(f"{value} Mbps")
+        self._bitrate_scale.set_current_value(int(value))
         if self._syncing_ui:
             return
         self._config.bitrate = int(value)

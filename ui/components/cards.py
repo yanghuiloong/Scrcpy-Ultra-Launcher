@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QMouseEvent, QPainter, QPen
 from PySide6.QtWidgets import (
     QButtonGroup,
     QFrame,
@@ -14,7 +14,9 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from qfluentwidgets import FluentIcon, IconWidget, SwitchButton
+from qfluentwidgets import FluentIcon, IconWidget, Slider, SwitchButton
+
+from ui.styles.theme_qss import current_palette
 
 
 class HairlineDivider(QFrame):
@@ -409,3 +411,111 @@ class MetricTile(QFrame):
             self.value_label.setText(value)
         if caption is not None:
             self.caption_label.setText(caption)
+
+
+class SliderScaleBar(QWidget):
+    """Pixel-accurate clickable scale bar aligned to a qfluentwidgets Slider groove."""
+
+    tick_clicked = Signal(int)
+
+    def __init__(
+        self,
+        slider: Slider,
+        ticks: list[int],
+        unit: str = "Mbps",
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._slider = slider
+        self._ticks = list(ticks)
+        self._unit = unit
+        self._current_value = slider.value()
+        self._hovered_tick: int | None = None
+        self._hit_rects: list[tuple[int, QRectF]] = []
+
+        self.setFixedHeight(24)
+        self.setMouseTracking(True)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def set_current_value(self, value: int) -> None:
+        self._current_value = value
+        self.update()
+
+    def _tick_center_x(self, value: int) -> float:
+        w = float(self.width())
+        min_v = self._slider.minimum()
+        max_v = self._slider.maximum()
+        span = max(max_v - min_v, 1)
+        handle_w = float(self._slider.handle.width()) if hasattr(self._slider, "handle") else 22.0
+        pad = handle_w / 2.0
+        groove = max(w - handle_w, 1.0)
+        ratio = (value - min_v) / span
+        return pad + ratio * groove
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        p = current_palette()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+
+        font = QFont("Segoe UI Variable Text", 9)
+        font.setPixelSize(12)
+
+        w = float(self.width())
+        self._hit_rects.clear()
+
+        tick_line_color = QColor(p.text_tertiary)
+        tick_line_color.setAlpha(130)
+
+        for val in self._ticks:
+            cx = self._tick_center_x(val)
+            label = f"{val} {self._unit}" if self._unit else str(val)
+
+            is_exact = self._current_value == val
+            is_hover = self._hovered_tick == val
+
+            # Subtle 4px vertical hairline tick at the exact thumb center x
+            painter.setPen(QPen(QColor(p.accent) if (is_exact or is_hover) else tick_line_color, 1.2))
+            painter.drawLine(int(round(cx)), 0, int(round(cx)), 4)
+
+            # Measure with the exact font used to draw so bold text is never clipped
+            draw_font = QFont(font)
+            if is_exact:
+                draw_font.setBold(True)
+            painter.setFont(draw_font)
+            painter.setPen(QColor(p.accent) if (is_exact or is_hover) else QColor(p.text_tertiary))
+
+            tw = float(QFontMetrics(draw_font).horizontalAdvance(label)) + 4.0
+            tx = max(0.0, min(w - tw, cx - tw / 2.0))
+
+            text_rect = QRectF(tx, 6.0, tw, 18.0)
+            painter.drawText(text_rect, Qt.AlignCenter, label)
+            self._hit_rects.append((val, text_rect.adjusted(-6.0, -6.0, 6.0, 2.0)))
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        pos = event.position()
+        hovered = None
+        for val, rect in self._hit_rects:
+            if rect.contains(pos):
+                hovered = val
+                break
+        if hovered != self._hovered_tick:
+            self._hovered_tick = hovered
+            self.setCursor(Qt.PointingHandCursor if hovered is not None else Qt.ArrowCursor)
+            self.update()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        if self._hovered_tick is not None:
+            self._hovered_tick = None
+            self.setCursor(Qt.ArrowCursor)
+            self.update()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if event.button() == Qt.LeftButton:
+            pos = event.position()
+            for val, rect in self._hit_rects:
+                if rect.contains(pos):
+                    self.tick_clicked.emit(val)
+                    return
+        super().mousePressEvent(event)
