@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt, Signal
 from PySide6.QtWidgets import (
     QFrame,
+    QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
     QSizePolicy,
@@ -61,7 +62,7 @@ class HomePage(QWidget):
     preset_selected = Signal(str)
     params_changed = Signal()
     av1_selected_notice = Signal()
-    rounded_corners_changed = Signal(bool, int, str, bool)  # enabled, radius, style, smooth_bezel
+    rounded_corners_changed = Signal(bool, int, str, bool, bool)  # enabled, radius, style, smooth_bezel, window_glow
     altsnap_toggled = Signal(bool)
     start_mirror_requested = Signal()
     stop_mirror_requested = Signal()
@@ -83,6 +84,7 @@ class HomePage(QWidget):
         self._unauth_count: int = 0
         self._usb_hint: UsbPnpHint = UsbPnpHint()
         self._syncing_ui: bool = False
+        self._corners_opacity_anim: QPropertyAnimation | None = None
 
         self._build_ui()
         self.apply_config_to_ui(config)
@@ -122,7 +124,7 @@ class HomePage(QWidget):
 
         right_col = QVBoxLayout()
         right_col.setContentsMargins(0, 0, 0, 0)
-        right_col.setSpacing(10)
+        right_col.setSpacing(8)
         self._build_controls_card(canvas, right_col)
         self._build_corners_card(canvas, right_col)
         bento_row.addLayout(right_col, 42)
@@ -318,7 +320,9 @@ class HomePage(QWidget):
 
     def _build_controls_card(self, parent: QWidget, target_layout: QVBoxLayout) -> None:
         self._controls_card = AppleCard("", FluentIcon.SETTING, compact=True, parent=parent)
-        self._controls_card.body_layout.setSpacing(6)
+        self._controls_card._outer.setContentsMargins(14, 8, 14, 8)
+        self._controls_card._outer.setSpacing(5)
+        self._controls_card.body_layout.setSpacing(3)
 
         self._sw_borderless = SwitchSettingRow(checked=True, parent=self._controls_card)
         self._sw_borderless.toggled.connect(self._on_behavior_changed)
@@ -343,7 +347,9 @@ class HomePage(QWidget):
 
     def _build_corners_card(self, parent: QWidget, target_layout: QVBoxLayout) -> None:
         self._corners_card = AppleCard("", FluentIcon.TILES, compact=True, parent=parent)
-        self._corners_card.body_layout.setSpacing(5)
+        self._corners_card._outer.setContentsMargins(14, 8, 14, 8)
+        self._corners_card._outer.setSpacing(5)
+        self._corners_card.body_layout.setSpacing(4)
 
         self._corner_radius_pill = StatusPill("24 px", tone="blue", show_dot=False, parent=self._corners_card)
         self._corners_card.header_layout.addWidget(self._corner_radius_pill)
@@ -359,7 +365,7 @@ class HomePage(QWidget):
         self._corner_controls = QWidget(self._corners_card)
         cc_layout = QVBoxLayout(self._corner_controls)
         cc_layout.setContentsMargins(0, 0, 0, 0)
-        cc_layout.setSpacing(6)
+        cc_layout.setSpacing(3)
 
         # Optional Win11 native style selector (hidden on Win10)
         self._corner_style_chips = ChoiceChipGroup(
@@ -383,6 +389,13 @@ class HomePage(QWidget):
         cc_layout.addWidget(self._sw_smooth_bezel)
 
         self._corners_card.body_layout.addWidget(self._corner_controls)
+        self._corners_card.body_layout.addWidget(HairlineDivider(self._corners_card))
+
+        # Borderless-only Floating Ambient Glow (stays usable even if G2 rounded corners are toggled off)
+        self._sw_window_glow = SwitchSettingRow(checked=False, parent=self._corners_card)
+        self._sw_window_glow.toggled.connect(self._on_window_glow_changed)
+        self._corners_card.body_layout.addWidget(self._sw_window_glow)
+
         self._corners_card.body_layout.addStretch(1)
         target_layout.addWidget(self._corners_card, 1)
 
@@ -457,7 +470,8 @@ class HomePage(QWidget):
             self._corner_slider.setValue(int(config.corner_radius))
             self._corner_radius_pill.set_state(f"{int(config.corner_radius)} px")
             self._sw_smooth_bezel.set_checked(config.smooth_bezel, block_signals=True)
-            self._sync_corner_enabled_state()
+            self._sw_window_glow.set_checked(config.window_glow, block_signals=True)
+            self._sync_corner_enabled_state(animate=False)
         finally:
             self._syncing_ui = False
 
@@ -560,6 +574,8 @@ class HomePage(QWidget):
         self._corner_style_chips.set_option_text("custom", t("corner_style_custom"))
         self._corner_style_chips.set_option_text("native", t("corner_style_native"))
         self._sw_smooth_bezel.set_texts(t("sw_smooth_bezel"), t("sw_smooth_bezel_desc"))
+        self._sw_window_glow.set_texts(t("sw_window_glow"), t("sw_window_glow_desc"))
+        self._sync_corner_enabled_state(animate=False)
 
         self._start_btn.setText(t("btn_start_mirror"))
         self._stop_btn.setText(t("btn_stop_mirror"))
@@ -575,13 +591,84 @@ class HomePage(QWidget):
         desc = t("sw_altsnap_desc") if self._altsnap_available else t("sw_altsnap_missing")
         self._sw_altsnap.set_texts(t("sw_altsnap"), desc)
 
-    def _sync_corner_enabled_state(self) -> None:
+    def _set_corners_card_opacity(self, target_opacity: float, animate: bool) -> None:
+        if self._corners_opacity_anim is not None:
+            self._corners_opacity_anim.stop()
+            self._corners_opacity_anim.deleteLater()
+            self._corners_opacity_anim = None
+
+        existing = self._corners_card.graphicsEffect()
+        if not animate:
+            if target_opacity >= 0.999:
+                self._corners_card.setGraphicsEffect(None)
+            else:
+                effect = existing if isinstance(existing, QGraphicsOpacityEffect) else QGraphicsOpacityEffect(self._corners_card)
+                effect.setOpacity(target_opacity)
+                if effect is not existing:
+                    self._corners_card.setGraphicsEffect(effect)
+            return
+
+        if isinstance(existing, QGraphicsOpacityEffect):
+            effect = existing
+            start_opacity = float(effect.opacity())
+        else:
+            start_opacity = 1.0
+            if abs(target_opacity - start_opacity) < 0.01:
+                return
+            effect = QGraphicsOpacityEffect(self._corners_card)
+            effect.setOpacity(start_opacity)
+            self._corners_card.setGraphicsEffect(effect)
+
+        anim = QPropertyAnimation(effect, b"opacity", self)
+        anim.setDuration(150)
+        anim.setEasingCurve(QEasingCurve.OutCubic)
+        anim.setStartValue(start_opacity)
+        anim.setEndValue(target_opacity)
+        if target_opacity >= 0.999:
+            def _clear_when_full() -> None:
+                self._corners_opacity_anim = None
+                if self._sw_borderless.is_checked():
+                    self._corners_card.setGraphicsEffect(None)
+            anim.finished.connect(_clear_when_full)
+        else:
+            def _clear_ref() -> None:
+                self._corners_opacity_anim = None
+            anim.finished.connect(_clear_ref)
+        self._corners_opacity_anim = anim
+        anim.start()
+
+    def _sync_corner_enabled_state(self, animate: bool = False) -> None:
+        borderless = self._sw_borderless.is_checked()
         enabled = self._sw_rounded.isChecked()
         native = is_win11_or_newer() and self._config.corner_style == "native"
+
+        if not borderless:
+            self._sw_rounded.setEnabled(False)
+            self._corner_controls.setEnabled(False)
+            self._corner_slider.setEnabled(False)
+            self._sw_smooth_bezel.setEnabled(False)
+            self._sw_window_glow.setEnabled(False)
+            self._corner_radius_pill.set_state(
+                self._i18n.t("corner_borderless_only"),
+                tone="neutral",
+                show_dot=False,
+            )
+            self._corner_radius_pill.setVisible(True)
+            self._set_corners_card_opacity(0.52, animate=animate)
+            return
+
+        self._sw_rounded.setEnabled(True)
         self._corner_controls.setEnabled(enabled)
         self._corner_slider.setEnabled(enabled and not native)
         self._sw_smooth_bezel.setEnabled(enabled and not native)
+        self._sw_window_glow.setEnabled(True)
+        self._corner_radius_pill.set_state(
+            f"{int(self._corner_slider.value())} px",
+            tone="blue",
+            show_dot=False,
+        )
         self._corner_radius_pill.setVisible(enabled and not native)
+        self._set_corners_card_opacity(1.0, animate=animate)
 
     def _render_devices(self) -> None:
         t = self._i18n.t
@@ -760,6 +847,7 @@ class HomePage(QWidget):
         self._config.borderless = self._sw_borderless.is_checked()
         self._config.screen_off = self._sw_screen_off.is_checked()
         self._config.stay_awake = self._sw_stay_awake.is_checked()
+        self._sync_corner_enabled_state(animate=True)
         self.params_changed.emit()
 
     def _on_altsnap_switch_toggled(self, checked: bool) -> None:
@@ -787,7 +875,8 @@ class HomePage(QWidget):
         self.params_changed.emit()
 
     def _on_corner_radius_changed(self, value: int) -> None:
-        self._corner_radius_pill.set_state(f"{value} px")
+        if self._sw_borderless.is_checked():
+            self._corner_radius_pill.set_state(f"{value} px", tone="blue", show_dot=False)
         if self._syncing_ui:
             return
         self._config.corner_radius = int(value)
@@ -801,6 +890,13 @@ class HomePage(QWidget):
         self._emit_rounded_changed()
         self.params_changed.emit()
 
+    def _on_window_glow_changed(self, checked: bool) -> None:
+        if self._syncing_ui:
+            return
+        self._config.window_glow = checked
+        self._emit_rounded_changed()
+        self.params_changed.emit()
+
     def _emit_rounded_changed(self) -> None:
         style = self._config.corner_style if is_win11_or_newer() else "custom"
         self.rounded_corners_changed.emit(
@@ -808,4 +904,5 @@ class HomePage(QWidget):
             int(self._config.corner_radius),
             style,
             self._config.smooth_bezel,
+            self._config.window_glow,
         )

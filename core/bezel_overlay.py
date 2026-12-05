@@ -15,6 +15,7 @@ Key properties:
 from __future__ import annotations
 
 import ctypes
+import math
 import sys
 from ctypes import wintypes
 
@@ -34,6 +35,9 @@ APPLE_BEZIER_3 = ((0.0, 0.86840689), (0.0, 1.08849323), (0.0, 1.52866483))
 BEZEL_OUTER_OUTSET_PX = 0.45
 BEZEL_INNER_INSET_PX = 1.50
 CLIP_INSET_WITH_BEZEL_PX = 0.55
+
+# Floating ambient glow outer canvas padding in logical px (scaled by window DPI)
+GLOW_PAD_LOGICAL_PX = 24
 
 # Win32 constants
 WS_POPUP = 0x80000000
@@ -386,73 +390,199 @@ if IS_WINDOWS:
         return False
 
 
+def _draw_gaussian_contour_field(
+    painter: QPainter,
+    base_rect: QRectF,
+    base_radius: float,
+    max_spread: float,
+    sigma: float,
+    peak_opacity: float,
+    rgb: tuple[int, int, int],
+    steps: int,
+    dy: float = 0.0,
+    dx: float = 0.0,
+    inset_x: float = 0.0,
+) -> None:
+    """Render a smooth Gaussian-falloff ambient halo/shadow field using concentric filled squircles.
+
+    Uses exact inverse-SourceOver incremental alpha (`(C_k - C_{k-1}) / (1 - C_{k-1})`) so
+    cumulative opacity follows `peak_opacity * exp(-(d / sigma)^2)` monotonically with zero
+    banding and zero corner miter artifacts.
+    """
+    if steps <= 0 or max_spread <= 0.1 or peak_opacity <= 0.001:
+        return
+    r_col, g_col, b_col = rgb
+    painter.setPen(Qt.NoPen)
+
+    prev_cum = 0.0
+    for i in range(steps):
+        # Outer (i=0, spread=max_spread) -> Inner (i=steps-1, spread≈0.8)
+        frac = 1.0 - (i / float(max(1, steps - 1)))
+        d = max_spread * (frac ** 1.15)
+        target_cum = peak_opacity * math.exp(-((d / max(1.0, sigma)) ** 2))
+        if target_cum <= prev_cum + 1e-4:
+            continue
+        inc = (target_cum - prev_cum) / max(1e-4, 1.0 - prev_cum)
+        alpha_i = int(round(inc * 255.0))
+        if alpha_i <= 0:
+            continue
+        actual_inc = alpha_i / 255.0
+        prev_cum = prev_cum + (1.0 - prev_cum) * actual_inc
+
+        exp_rect = QRectF(
+            base_rect.x() + dx + inset_x - d,
+            base_rect.y() + dy - d,
+            max(4.0, base_rect.width() - inset_x * 2.0 + d * 2.0),
+            max(4.0, base_rect.height() + d * 2.0),
+        )
+        exp_r = base_radius + d * 0.85
+        painter.setBrush(QColor(r_col, g_col, b_col, min(255, alpha_i)))
+        painter.drawPath(build_squircle_path(exp_rect, exp_r))
+
+
 def render_bezel_image(
     win_width: int,
     win_height: int,
     radius_px: float,
     dpi: int = 96,
+    *,
+    draw_bezel: bool = True,
+    draw_glow: bool = False,
 ) -> tuple[QImage, int]:
-    """Render an ultra-thin (~1.95 physical px) Apple G2 squircle hairline bezel.
+    """Render ultra-thin (~1.95 physical px) Apple G2 bezel and/or Floating Ambient Glow.
 
-    - ZERO outer shadow halo (eliminates stepped dark banding completely)
-    - ZERO bright outer rim line (avoids artificial hard frame look)
-    - Concentric Apple G2 continuous-curvature curves straddling the underlying
-      SetWindowRgn curve at physical-pixel minimum width (~1.95px total)
+    - When `draw_glow=False`: compact 2px padding, pure ~1.95px anti-aliased G2 bezel.
+    - When `draw_glow=True`: expands transparent canvas by ~24 logical px outside all edges
+      and composites a subtle VisionOS-style dual optical layer (soft downward ambient drop
+      shadow + cool-white atmospheric halo) strictly outside the video boundary, punching
+      out the entire interior to alpha=0 so zero glow bleeds over phone content.
     """
-    _ = dpi  # Keep physical pixel width minimal regardless of display scale
-    pad = 2
+    scale = max(1.0, float(dpi) / 96.0)
+    pad = max(GLOW_PAD_LOGICAL_PX, int(round(GLOW_PAD_LOGICAL_PX * scale))) if draw_glow else 2
     img_w = win_width + pad * 2
     img_h = win_height + pad * 2
 
     img = QImage(img_w, img_h, QImage.Format_ARGB32_Premultiplied)
     img.fill(Qt.transparent)
 
+    if not draw_bezel and not draw_glow:
+        return img, pad
+
     painter = QPainter(img)
     painter.setRenderHint(QPainter.Antialiasing, True)
     painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
 
-    outer_rect = QRectF(
-        pad - BEZEL_OUTER_OUTSET_PX,
-        pad - BEZEL_OUTER_OUTSET_PX,
-        win_width + BEZEL_OUTER_OUTSET_PX * 2.0,
-        win_height + BEZEL_OUTER_OUTSET_PX * 2.0,
-    )
-    inner_rect = QRectF(
-        pad + BEZEL_INNER_INSET_PX,
-        pad + BEZEL_INNER_INSET_PX,
-        max(4.0, win_width - BEZEL_INNER_INSET_PX * 2.0),
-        max(4.0, win_height - BEZEL_INNER_INSET_PX * 2.0),
-    )
+    win_rect = QRectF(float(pad), float(pad), float(win_width), float(win_height))
+    has_round = radius_px > 0.5
 
-    outer_r = radius_px + BEZEL_OUTER_OUTSET_PX
-    inner_r = max(2.0, radius_px - BEZEL_INNER_INSET_PX)
+    if draw_glow:
+        glow_r = float(radius_px) if has_round else max(1.5, 1.5 * scale)
 
-    ring_path = QPainterPath()
-    ring_path.setFillRule(Qt.OddEvenFill)
-    ring_path.addPath(build_squircle_path(outer_rect, outer_r))
-    ring_path.addPath(build_squircle_path(inner_rect, inner_r))
+        # Layer 1: Elevated soft ambient drop shadow (slightly shifted downward for floating depth)
+        _draw_gaussian_contour_field(
+            painter,
+            base_rect=win_rect,
+            base_radius=glow_r,
+            max_spread=20.0 * scale,
+            sigma=9.2 * scale,
+            peak_opacity=0.22,
+            rgb=(6, 10, 20),
+            steps=16,
+            dy=4.0 * scale,
+            inset_x=0.8 * scale,
+        )
 
-    painter.setPen(Qt.NoPen)
-    painter.setBrush(QColor(18, 20, 24, 255))
-    painter.drawPath(ring_path)
+        # Layer 2: Delicate VisionOS cool-white / pale-ice atmospheric outer halo (all 4 sides)
+        _draw_gaussian_contour_field(
+            painter,
+            base_rect=win_rect,
+            base_radius=glow_r,
+            max_spread=12.5 * scale,
+            sigma=5.4 * scale,
+            peak_opacity=0.135,
+            rgb=(208, 226, 255),
+            steps=12,
+            dy=0.0,
+        )
+
+        # Subtle outer glass catchlight hugging the perimeter (adds definition on dark wallpapers)
+        rim_pad = 0.85 * scale
+        rim_rect = QRectF(
+            win_rect.x() - rim_pad,
+            win_rect.y() - rim_pad,
+            win_rect.width() + rim_pad * 2.0,
+            win_rect.height() + rim_pad * 2.0,
+        )
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(232, 242, 255, 36))
+        painter.drawPath(build_squircle_path(rim_rect, glow_r + rim_pad))
+
+        # Punch out 100% of interior phone area to alpha=0 (zero bleed into video pixels)
+        painter.setCompositionMode(QPainter.CompositionMode_Clear)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(Qt.transparent)
+        if has_round:
+            painter.drawPath(build_squircle_path(win_rect, float(radius_px)))
+        else:
+            painter.drawRect(win_rect)
+        painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
+
+    if draw_bezel:
+        outer_rect = QRectF(
+            pad - BEZEL_OUTER_OUTSET_PX,
+            pad - BEZEL_OUTER_OUTSET_PX,
+            win_width + BEZEL_OUTER_OUTSET_PX * 2.0,
+            win_height + BEZEL_OUTER_OUTSET_PX * 2.0,
+        )
+        inner_rect = QRectF(
+            pad + BEZEL_INNER_INSET_PX,
+            pad + BEZEL_INNER_INSET_PX,
+            max(4.0, win_width - BEZEL_INNER_INSET_PX * 2.0),
+            max(4.0, win_height - BEZEL_INNER_INSET_PX * 2.0),
+        )
+
+        outer_r = radius_px + BEZEL_OUTER_OUTSET_PX
+        inner_r = max(2.0, radius_px - BEZEL_INNER_INSET_PX)
+
+        ring_path = QPainterPath()
+        ring_path.setFillRule(Qt.OddEvenFill)
+        ring_path.addPath(build_squircle_path(outer_rect, outer_r))
+        ring_path.addPath(build_squircle_path(inner_rect, inner_r))
+
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(18, 20, 24, 255))
+        painter.drawPath(ring_path)
+
     painter.end()
-
     return img, pad
 
 
 class BezelOverlay:
-    """Manages a single click-through native layered bezel window tracking a target HWND."""
+    """Manages a single click-through native layered bezel/glow window tracking a target HWND."""
 
     def __init__(self) -> None:
         self._hwnd: int | None = None
         self._visible: bool = False
         self._pad: int = 2
-        self._rendered_key: tuple[int, int, int, int] | None = None
+        self._master_alpha: int = 255
+        self._rendered_key: tuple[int, int, int, int, bool, bool] | None = None
         self._last_pos: tuple[int, int] | None = None
 
     @property
     def hwnd(self) -> int | None:
         return self._hwnd
+
+    @property
+    def is_visible(self) -> bool:
+        return self._visible and bool(self._hwnd)
+
+    @property
+    def pad(self) -> int:
+        return self._pad
+
+    @property
+    def master_alpha(self) -> int:
+        return self._master_alpha
 
     def _ensure_created(self) -> int | None:
         if not IS_WINDOWS:
@@ -500,23 +630,41 @@ class BezelOverlay:
         height: int,
         radius_px: int,
         dpi: int,
+        *,
+        draw_bezel: bool = True,
+        draw_glow: bool = False,
+        master_alpha: int | None = None,
+        manage_z_order: bool = True,
     ) -> None:
-        """Render (when size/radius changes) and position the overlay strictly above `target_hwnd`."""
+        """Render (when geometry/flags change) and position the overlay above `target_hwnd`."""
         overlay_hwnd = self._ensure_created()
         if not overlay_hwnd:
             return
 
-        render_key = (width, height, radius_px, dpi)
+        eff_alpha = (
+            max(0, min(255, int(master_alpha)))
+            if master_alpha is not None
+            else self._master_alpha
+        )
+        render_key = (width, height, radius_px, dpi, bool(draw_bezel), bool(draw_glow))
         need_redraw = render_key != self._rendered_key
 
         if need_redraw:
-            img, pad = render_bezel_image(width, height, float(radius_px), dpi=dpi)
+            img, pad = render_bezel_image(
+                width,
+                height,
+                float(radius_px),
+                dpi=dpi,
+                draw_bezel=draw_bezel,
+                draw_glow=draw_glow,
+            )
             self._pad = pad
             pos_x = left - pad
             pos_y = top - pad
-            if self._push_image(overlay_hwnd, img, pos_x, pos_y):
+            if self._push_image(overlay_hwnd, img, pos_x, pos_y, master_alpha=eff_alpha):
                 self._rendered_key = render_key
                 self._last_pos = (pos_x, pos_y)
+                self._master_alpha = eff_alpha
         else:
             pos_x = left - self._pad
             pos_y = top - self._pad
@@ -531,12 +679,37 @@ class BezelOverlay:
                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
                 )
                 self._last_pos = (pos_x, pos_y)
+            if eff_alpha != self._master_alpha:
+                self.set_master_alpha(eff_alpha)
 
         if not self._visible:
             _user32.ShowWindow(overlay_hwnd, SW_SHOWNOACTIVATE)
             self._visible = True
 
-        self.sync_z_order(target_hwnd)
+        if manage_z_order:
+            self.sync_z_order(target_hwnd)
+
+    def set_master_alpha(self, alpha: int) -> bool:
+        """Fast GPU-only `SourceConstantAlpha` update via UpdateLayeredWindow (zero redraw)."""
+        clamped = max(0, min(255, int(alpha)))
+        if not IS_WINDOWS or not self._hwnd or not _user32.IsWindow(self._hwnd):
+            self._master_alpha = clamped
+            return False
+        blend = _BLENDFUNCTION(AC_SRC_OVER, 0, clamped, AC_SRC_ALPHA)
+        ok = _user32.UpdateLayeredWindow(
+            self._hwnd,
+            0,
+            None,
+            None,
+            0,
+            None,
+            0,
+            ctypes.byref(blend),
+            ULW_ALPHA,
+        )
+        if ok:
+            self._master_alpha = clamped
+        return bool(ok)
 
     def sync_z_order(self, target_hwnd: int) -> None:
         """Keep overlay immediately above `target_hwnd` and strictly below anything covering it."""
@@ -578,11 +751,19 @@ class BezelOverlay:
                 _user32.DestroyWindow(self._hwnd)
         self._hwnd = None
         self._visible = False
+        self._master_alpha = 255
         self._rendered_key = None
         self._last_pos = None
 
     @staticmethod
-    def _push_image(hwnd: int, img: QImage, x: int, y: int) -> bool:
+    def _push_image(
+        hwnd: int,
+        img: QImage,
+        x: int,
+        y: int,
+        *,
+        master_alpha: int = 255,
+    ) -> bool:
         """Upload a premultiplied ARGB32 QImage directly via Win32 UpdateLayeredWindow."""
         w = img.width()
         h = img.height()
@@ -630,7 +811,7 @@ class BezelOverlay:
             pt_dst = _POINT(x, y)
             pt_src = _POINT(0, 0)
             sz = _SIZE(w, h)
-            blend = _BLENDFUNCTION(AC_SRC_OVER, 0, 255, AC_SRC_ALPHA)
+            blend = _BLENDFUNCTION(AC_SRC_OVER, 0, max(0, min(255, int(master_alpha))), AC_SRC_ALPHA)
 
             ok = _user32.UpdateLayeredWindow(
                 hwnd,

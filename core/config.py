@@ -191,6 +191,7 @@ class AppConfig:
     corner_radius: int = 24
     corner_style: str = "custom"
     smooth_bezel: bool = True
+    window_glow: bool = False
     window_position: str = "center"
     show_log_on_start: bool = True
     print_fps: bool = False
@@ -222,6 +223,7 @@ class AppConfig:
             "corner_radius": self.corner_radius,
             "corner_style": self.corner_style,
             "smooth_bezel": self.smooth_bezel,
+            "window_glow": self.window_glow,
             "window_position": self.window_position,
             "show_log_on_start": self.show_log_on_start,
             "print_fps": self.print_fps,
@@ -293,6 +295,7 @@ class AppConfig:
             corner_radius=normalize_corner_radius(data.get("corner_radius", 24)),
             corner_style=normalize_corner_style(data.get("corner_style", "custom")),
             smooth_bezel=bool(data.get("smooth_bezel", True)),
+            window_glow=bool(data.get("window_glow", False)),
             window_position=normalize_position(data.get("window_position", "center")),
             show_log_on_start=bool(data.get("show_log_on_start", True)),
             print_fps=bool(data.get("print_fps", False)),

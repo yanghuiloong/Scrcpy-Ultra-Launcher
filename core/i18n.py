@@ -115,14 +115,15 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "behavior_card_title": {"zh": "核心控制", "en": "Core Controls"},
     "sw_borderless": {"zh": "无边框模式", "en": "Borderless Mode"},
     "sw_borderless_desc": {
-        "zh": "隐藏边框，Alt + 左键自由拖动",
-        "en": "Hide frame · Alt + drag window",
+        "zh": "隐藏边框，边缘缩放 · Alt+左键拖动",
+        "en": "Edge resize · Alt+drag window",
     },
     "borderless_tip": {
-        "zh": "按住 Alt + 鼠标左键 可自由拖动无边框投屏窗口（快捷键已设为左 Ctrl，互不冲突）。",
-        "en": "Hold Alt + Left-click to drag the borderless mirror window (shortcuts use Left Ctrl).",
+        "zh": "无边框模式支持四边/四角直接拖拽等比缩放，按住 Alt + 鼠标左键 可自由拖动窗口（快捷键为左 Ctrl）。",
+        "en": "Drag edges/corners to resize proportionally, or hold Alt + Left-click to move (shortcuts use Left Ctrl).",
     },
-    "sw_rounded_corners": {"zh": "G2 窗口圆角", "en": "G2 Rounded Corners"},
+    "sw_rounded_corners": {"zh": "G2 窗口圆角", "en": "G2 Corners"},
+    "corner_borderless_only": {"zh": "仅无边框生效", "en": "Borderless only"},
     "sw_rounded_corners_desc": {
         "zh": "Apple 连续曲率圆角，全屏自动还原",
         "en": "Apple G2 continuous corners; auto-squares fullscreen",
@@ -135,6 +136,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "sw_smooth_bezel_desc": {
         "zh": "~2px 无光晕微边，消除锯齿",
         "en": "~2px halo-free AA edge",
+    },
+    "sw_window_glow": {"zh": "悬浮光晕", "en": "Floating Glow"},
+    "sw_window_glow_desc": {
+        "zh": "四周柔光微影，营造悬浮质感",
+        "en": "Soft halo & floating shadow",
     },
     "sw_screen_off": {"zh": "启动即熄屏", "en": "Turn Screen Off"},
     "sw_screen_off_desc": {
@@ -443,12 +449,16 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "log_scrcpy_launched": {"zh": "[INFO] Scrcpy 投屏已启动！", "en": "[INFO] Scrcpy mirroring started!"},
     "log_rounder_attached": {
-        "zh": "[INFO] 已为投屏窗口启用圆角（半径 {radius}px，抗锯齿微边框: {bezel}）",
-        "en": "[INFO] Rounded corners applied to mirror window (radius {radius}px, slim bezel: {bezel})",
+        "zh": "[INFO] 已为无边框投屏窗口启用圆角与自由缩放（半径 {radius}px，抗锯齿微边框: {bezel}）",
+        "en": "[INFO] Rounded corners & 8-way resize active on borderless mirror window (radius {radius}px, slim bezel: {bezel})",
     },
     "log_rounder_attached_native": {
-        "zh": "[INFO] 已为投屏窗口启用 Win11 原生抗锯齿圆角",
-        "en": "[INFO] Win11 native anti-aliased rounded corners applied to mirror window",
+        "zh": "[INFO] 已为无边框投屏窗口启用 Win11 原生抗锯齿圆角与自由缩放",
+        "en": "[INFO] Win11 native rounded corners & 8-way resize active on borderless mirror window",
+    },
+    "log_borderless_resizer_attached": {
+        "zh": "[INFO] 已为无边框投屏窗口启用四边/四角自由等比缩放",
+        "en": "[INFO] 8-way proportional edge/corner resize active on borderless mirror window",
     },
     "log_scrcpy_stopping": {
         "zh": "[INFO] 正在停止当前投屏会话...",
@@ -566,6 +576,7 @@ TUTORIAL_PAGES: dict[str, list[dict[str, str]]] = {
                 "• LCtrl + O ：关闭手机屏幕（仅熄屏，不影响投屏）\n"
                 "• LCtrl + P ：点亮 / 休眠电源键\n"
                 "• LCtrl + H ：返回手机桌面 (Home)\n"
+                "• 拖拽四边 / 四角 ：无边框模式下自由等比缩放投屏窗口\n"
                 "• Alt + 鼠标左键 ：自由拖动无边框投屏窗口\n\n"
                 "默认已开启无边框模式与 AltSnap 窗口拖拽辅助，享受极简桌面悬浮体验。"
             ),
@@ -610,6 +621,7 @@ TUTORIAL_PAGES: dict[str, list[dict[str, str]]] = {
                 "• LCtrl + O : Turn phone screen off while mirroring\n"
                 "• LCtrl + P : Power / Wake screen\n"
                 "• LCtrl + H : Navigate Home\n"
+                "• Drag edges / corners : Proportionally resize the borderless mirror window\n"
                 "• Alt + Left-click : Freely drag the borderless mirror window\n\n"
                 "Borderless Mode and AltSnap Drag Assist are enabled by default for a sleek floating desktop experience."
             ),

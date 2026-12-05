@@ -20,6 +20,10 @@ from core.paths import CREATE_NO_WINDOW
 
 RES_NUM_RE = re.compile(r"\((\d+)\)")
 FPS_LINE_RE = re.compile(r"\b(\d+(?:\.\d+)?)\s*fps\b", re.IGNORECASE)
+TEXTURE_SIZE_RE = re.compile(
+    r"\b(?:New\s+)?Texture(?:\s*\([^)]*\))?\s*:\s*(\d+)\s*x\s*(\d+)\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -89,6 +93,7 @@ class ScrcpyWorker(QThread):
     launch_failed = Signal(str)
     log_line = Signal(str)
     fps_updated = Signal(float)
+    texture_size_changed = Signal(int, int)  # true texture width, height
     process_exited = Signal(int, bool)  # return_code, was_user_stopped
 
     def __init__(self, spec: LaunchSpec, parent: QObject | None = None) -> None:
@@ -129,6 +134,15 @@ class ScrcpyWorker(QThread):
                     if not line:
                         continue
                     self.log_line.emit(f"[SCRCPY] {line}")
+                    tex_match = TEXTURE_SIZE_RE.search(line)
+                    if tex_match:
+                        try:
+                            tw = int(tex_match.group(1))
+                            th = int(tex_match.group(2))
+                            if tw > 0 and th > 0:
+                                self.texture_size_changed.emit(tw, th)
+                        except ValueError:
+                            pass
                     fps_match = FPS_LINE_RE.search(line)
                     if fps_match:
                         try:

@@ -442,6 +442,8 @@ class MainWindow(FramelessWindow):
         self._in_size_move = False
         self._win10_blur_initialized = False
         self._applying_theme = False
+        self._session_borderless = False
+        self._pending_texture_size: tuple[int, int] | None = None
 
         # Background workers
         self._monitor_worker: DeviceMonitorWorker | None = None
@@ -952,14 +954,28 @@ class MainWindow(FramelessWindow):
         )
 
     def _on_rounded_corners_changed(
-        self, enabled: bool, radius: int, style: str, smooth_bezel: bool
+        self,
+        enabled: bool,
+        radius: int,
+        style: str,
+        smooth_bezel: bool,
+        window_glow: bool,
     ) -> None:
+        if not self._session_borderless:
+            return
         self._window_rounder.update_settings(
-            enabled=enabled, radius=radius, mode=style, smooth_bezel=smooth_bezel
+            enabled=enabled,
+            radius=radius,
+            mode=style,
+            smooth_bezel=smooth_bezel,
+            window_glow=window_glow,
         )
 
     def _on_window_rounder_attached(self, _hwnd: int) -> None:
+        if not self._session_borderless:
+            return
         if not self._config.rounded_corners:
+            self._log(self._i18n.t("log_borderless_resizer_attached"))
             return
         if self._config.corner_style == "native" and is_win11_or_newer():
             self._log(self._i18n.t("log_rounder_attached_native"))
@@ -1392,11 +1408,16 @@ class MainWindow(FramelessWindow):
         self._log(f"[Command] {' '.join(command)}")
         self._log("=" * 52)
 
+        self._pending_texture_size = None
+        session_borderless = bool(self._config.borderless)
         worker = ScrcpyWorker(spec, self)
-        worker.started_ok.connect(lambda pid: self._on_scrcpy_started(spec, pid))
+        worker.started_ok.connect(
+            lambda pid, bl=session_borderless: self._on_scrcpy_started(spec, pid, bl)
+        )
         worker.launch_failed.connect(self._on_scrcpy_launch_failed)
         worker.log_line.connect(self._log)
         worker.fps_updated.connect(self._on_scrcpy_fps_updated)
+        worker.texture_size_changed.connect(self._on_scrcpy_texture_size_changed)
         worker.process_exited.connect(self._on_scrcpy_exited)
         worker.finished.connect(worker.deleteLater)
         self._scrcpy_worker = worker
@@ -1407,16 +1428,25 @@ class MainWindow(FramelessWindow):
             self._log(self._i18n.t("log_scrcpy_stopping"))
             self._scrcpy_worker.stop_session()
 
-    def _on_scrcpy_started(self, spec: LaunchSpec, pid: int) -> None:
+    def _on_scrcpy_started(self, spec: LaunchSpec, pid: int, borderless: bool) -> None:
         t = self._i18n.t
         self._log(t("log_scrcpy_launched"))
-        self._window_rounder.attach(
-            pid=pid,
-            enabled=self._config.rounded_corners,
-            radius=self._config.corner_radius,
-            mode=self._config.corner_style,
-            smooth_bezel=self._config.smooth_bezel,
-        )
+        self._session_borderless = bool(borderless)
+        if self._session_borderless:
+            self._window_rounder.attach(
+                pid=pid,
+                borderless=True,
+                enabled=self._config.rounded_corners,
+                radius=self._config.corner_radius,
+                mode=self._config.corner_style,
+                smooth_bezel=self._config.smooth_bezel,
+                window_glow=self._config.window_glow,
+            )
+            if self._pending_texture_size is not None:
+                self._window_rounder.set_true_aspect_ratio(*self._pending_texture_size)
+        else:
+            # Bordered mode: 100% pure native Windows scrcpy window (zero SetWindowRgn/overlays)
+            self._window_rounder.detach()
         self._home_page.set_mirroring_state(True)
         self._monitor_page.set_session_state(
             running=True,
@@ -1434,6 +1464,8 @@ class MainWindow(FramelessWindow):
 
     def _on_scrcpy_launch_failed(self, err: str) -> None:
         self._scrcpy_worker = None
+        self._session_borderless = False
+        self._pending_texture_size = None
         self._window_rounder.detach()
         msg = self._i18n.t("log_launch_failed", e=err)
         self._log(msg)
@@ -1445,8 +1477,15 @@ class MainWindow(FramelessWindow):
         self._monitor_page.update_fps(fps)
         self._home_page.set_mirroring_state(True, live_fps=fps)
 
+    def _on_scrcpy_texture_size_changed(self, tex_w: int, tex_h: int) -> None:
+        self._pending_texture_size = (tex_w, tex_h)
+        if self._session_borderless:
+            self._window_rounder.set_true_aspect_ratio(tex_w, tex_h)
+
     def _on_scrcpy_exited(self, return_code: int, was_user_stopped: bool) -> None:
         self._scrcpy_worker = None
+        self._session_borderless = False
+        self._pending_texture_size = None
         self._window_rounder.detach()
         if self._shutting_down:
             return
