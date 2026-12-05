@@ -49,8 +49,17 @@ THEME_OPTIONS: list[str] = [
     "dark",
 ]
 
+MATERIAL_OPTIONS: list[str] = [
+    "acrylic",
+    "mica",
+    "solid",
+]
+
 BITRATE_MIN = 4
 BITRATE_MAX = 100
+CORNER_RADIUS_MIN = 8
+CORNER_RADIUS_MAX = 48
+CORNER_STYLE_OPTIONS: list[str] = ["custom", "native"]
 MAX_WIRELESS_HISTORY = 15
 
 
@@ -101,6 +110,22 @@ def normalize_bitrate(value: Any) -> int:
     return max(BITRATE_MIN, min(BITRATE_MAX, iv))
 
 
+def normalize_corner_radius(value: Any) -> int:
+    """Clamp rounded-corner radius to [CORNER_RADIUS_MIN, CORNER_RADIUS_MAX]."""
+    try:
+        iv = int(value)
+    except (TypeError, ValueError):
+        return 24
+    return max(CORNER_RADIUS_MIN, min(CORNER_RADIUS_MAX, iv))
+
+
+def normalize_corner_style(value: Any) -> str:
+    """Normalize rounded-corner rendering mode ('custom' or 'native')."""
+    if isinstance(value, str) and value.lower() in CORNER_STYLE_OPTIONS:
+        return value.lower()
+    return "custom"
+
+
 def normalize_position(value: str) -> str:
     """Normalize window position key."""
     if isinstance(value, str) and value in POSITION_OPTIONS:
@@ -113,6 +138,13 @@ def normalize_theme(value: str) -> str:
     if isinstance(value, str) and value.lower() in THEME_OPTIONS:
         return value.lower()
     return "auto"
+
+
+def normalize_material(value: str) -> str:
+    """Normalize window backdrop material ('acrylic', 'mica', 'solid')."""
+    if isinstance(value, str) and value.lower() in MATERIAL_OPTIONS:
+        return value.lower()
+    return "acrylic"
 
 
 def normalize_language(value: str) -> str:
@@ -155,6 +187,10 @@ class AppConfig:
     auto_exit_on_close: bool = False
     screen_off: bool = False
     borderless: bool = True  # Default enabled per requirement
+    rounded_corners: bool = True
+    corner_radius: int = 24
+    corner_style: str = "custom"
+    smooth_bezel: bool = True
     window_position: str = "center"
     show_log_on_start: bool = True
     print_fps: bool = False
@@ -167,6 +203,7 @@ class AppConfig:
     # UI preferences
     language: str = "zh"
     theme_mode: str = "auto"
+    window_material: str = "acrylic"
     show_tutorial: bool = True
     user_has_custom_settings: bool = False
 
@@ -181,6 +218,10 @@ class AppConfig:
             "auto_exit_on_close": self.auto_exit_on_close,
             "screen_off": self.screen_off,
             "borderless": self.borderless,
+            "rounded_corners": self.rounded_corners,
+            "corner_radius": self.corner_radius,
+            "corner_style": self.corner_style,
+            "smooth_bezel": self.smooth_bezel,
             "window_position": self.window_position,
             "show_log_on_start": self.show_log_on_start,
             "print_fps": self.print_fps,
@@ -189,6 +230,7 @@ class AppConfig:
             "wireless_history": self.wireless_history,
             "language": self.language,
             "theme_mode": self.theme_mode,
+            "window_material": self.window_material,
             "show_tutorial": self.show_tutorial,
             "user_has_custom_settings": self.user_has_custom_settings,
         }
@@ -247,6 +289,10 @@ class AppConfig:
             auto_exit_on_close=bool(data.get("auto_exit_on_close", False)),
             screen_off=bool(data.get("screen_off", False)),
             borderless=bool(data.get("borderless", True)),
+            rounded_corners=bool(data.get("rounded_corners", True)),
+            corner_radius=normalize_corner_radius(data.get("corner_radius", 24)),
+            corner_style=normalize_corner_style(data.get("corner_style", "custom")),
+            smooth_bezel=bool(data.get("smooth_bezel", True)),
             window_position=normalize_position(data.get("window_position", "center")),
             show_log_on_start=bool(data.get("show_log_on_start", True)),
             print_fps=bool(data.get("print_fps", False)),
@@ -255,6 +301,7 @@ class AppConfig:
             wireless_history=history[:MAX_WIRELESS_HISTORY],
             language=normalize_language(data.get("language", "zh")),
             theme_mode=normalize_theme(data.get("theme_mode", "auto")),
+            window_material=normalize_material(data.get("window_material", "acrylic")),
             show_tutorial=bool(data.get("show_tutorial", True)),
             user_has_custom_settings=bool(data.get("user_has_custom_settings", False)),
         )

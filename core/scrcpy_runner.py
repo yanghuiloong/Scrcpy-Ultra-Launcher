@@ -85,7 +85,7 @@ def build_scrcpy_command(
 class ScrcpyWorker(QThread):
     """Background QThread owning the scrcpy child process and real-time output stream."""
 
-    started_ok = Signal()
+    started_ok = Signal(int)  # child scrcpy.exe PID
     launch_failed = Signal(str)
     log_line = Signal(str)
     fps_updated = Signal(float)
@@ -119,7 +119,7 @@ class ScrcpyWorker(QThread):
         with self._proc_lock:
             self._process = proc
 
-        self.started_ok.emit()
+        self.started_ok.emit(int(proc.pid))
 
         return_code = 0
         try:

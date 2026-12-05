@@ -1,17 +1,49 @@
-"""Main FluentWindow orchestrating pages, async workers, theme, i18n, and lifecycle."""
+"""Bento Control Center MainWindow built on qframelesswindow FramelessWindow.
+
+Features:
+- Compact sidebar-free companion window (default 780x580, min 740x550)
+- Integrated 48px frosted top header bar with centered Apple segmented capsule navigation
+- Real Windows Acrylic / Mica / Solid material engine synced live with Light/Dark theme
+- Full preservation of all async core/ services (ADB recovery, hotplug, wireless,
+  non-deadlocking Scrcpy runner, AltSnap, and Apple G2 squircle WindowRounder)
+"""
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QCloseEvent, QGuiApplication, QIcon
-from PySide6.QtWidgets import QWidget
+import ctypes
+from ctypes import wintypes
+import sys
+
+from PySide6.QtCore import QPoint, QRectF, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import (
+    QCloseEvent,
+    QColor,
+    QGuiApplication,
+    QIcon,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+)
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+from qframelesswindow import FramelessWindow, TitleBarBase
+from qframelesswindow.titlebar import TitleBarButton
+from qframelesswindow.utils import startSystemMove
 from qfluentwidgets import (
     FluentIcon,
-    FluentWindow,
     InfoBar,
     InfoBarPosition,
     MessageBox,
-    NavigationItemPosition,
     Theme,
     isDarkTheme,
     qconfig,
@@ -31,27 +63,188 @@ from core.adb_manager import (
 )
 from core.altsnap_manager import AltSnapManager
 from core.config import AppConfig, ConfigManager, codec_to_cli, normalize_wireless_address
-from core.hardware_advisor import (
-    SCENE_PRESETS,
-    HardwareAdvisor,
-    SmartRecommendation,
-    sys_build_number,
-)
+from core.hardware_advisor import SCENE_PRESETS, HardwareAdvisor, SmartRecommendation
 from core.i18n import I18n
 from core.paths import AppPaths
 from core.scrcpy_runner import LaunchSpec, ScrcpyWorker, build_scrcpy_command
+from core.window_rounder import WindowRounder, is_win11_or_newer
 from ui.components.tutorial_dialog import TutorialDialog
 from ui.pages.home_page import HomePage
 from ui.pages.monitor_page import MonitorPage
 from ui.pages.settings_page import SettingsPage
 from ui.pages.wireless_page import WirelessPage
-from ui.styles.theme_qss import build_app_qss
+from ui.styles.theme_qss import build_app_qss, current_palette
+
+
+class _DwmMargins(ctypes.Structure):
+    _fields_ = [
+        ("cxLeftWidth", ctypes.c_int),
+        ("cxRightWidth", ctypes.c_int),
+        ("cyTopHeight", ctypes.c_int),
+        ("cyBottomHeight", ctypes.c_int),
+    ]
+
+
+class _AccentPolicy(ctypes.Structure):
+    _fields_ = [
+        ("AccentState", ctypes.c_uint),
+        ("AccentFlags", ctypes.c_uint),
+        ("GradientColor", ctypes.c_uint),
+        ("AnimationId", ctypes.c_uint),
+    ]
+
+
+class _WindowCompAttrData(ctypes.Structure):
+    _fields_ = [
+        ("Attribute", ctypes.c_int),
+        ("Data", ctypes.POINTER(_AccentPolicy)),
+        ("SizeOfData", ctypes.c_size_t),
+    ]
+
+
+ACCENT_DISABLED = 0
+ACCENT_ENABLE_BLURBEHIND = 3  # Zero-lag native Win10 DWM Gaussian blur (no drag stall!)
+ACCENT_ENABLE_ACRYLICBLURBEHIND = 4  # Win11 native Acrylic (never used on Win10!)
+ACCENT_BORDER_ALL = 0x20 | 0x40 | 0x80 | 0x100
+WM_ENTERSIZEMOVE = 0x0231
+WM_EXITSIZEMOVE = 0x0232
+
+
+def _set_win_accent_policy(
+    hwnd: int,
+    accent_state: int,
+    gradient_abgr: int = 0,
+    accent_flags: int = 0,
+) -> bool:
+    """Invoke Win32 SetWindowCompositionAttribute with a fresh AccentPolicy (zero stale state)."""
+    if sys.platform != "win32":
+        return False
+    try:
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        set_wca = user32.SetWindowCompositionAttribute
+        set_wca.argtypes = [wintypes.HWND, ctypes.POINTER(_WindowCompAttrData)]
+        set_wca.restype = wintypes.BOOL
+        policy = _AccentPolicy(accent_state, accent_flags, gradient_abgr, 0)
+        data = _WindowCompAttrData(19, ctypes.pointer(policy), ctypes.sizeof(policy))
+        return bool(set_wca(wintypes.HWND(int(hwnd)), ctypes.byref(data)))
+    except Exception:
+        return False
+
+
+def _rgba_hex_to_abgr_uint(rgba_hex: str) -> int:
+    """Convert RRGGBBAA hex string into Win32 AABBGGRR unsigned int."""
+    abgr = "".join(rgba_hex[i : i + 2] for i in range(6, -1, -2))
+    return int(abgr, 16)
+
+
+def _set_dwm_frame_margins(hwnd: int, left: int, right: int, top: int, bottom: int) -> None:
+    """Explicitly configure DwmExtendFrameIntoClientArea without leaking -1 white sheet on Win10."""
+    if sys.platform != "win32":
+        return
+    try:
+        dwmapi = ctypes.WinDLL("dwmapi", use_last_error=True)
+        margins = _DwmMargins(left, right, top, bottom)
+        dwmapi.DwmExtendFrameIntoClientArea(wintypes.HWND(int(hwnd)), ctypes.byref(margins))
+    except Exception:
+        pass
+
+
+def _notify_dwm_frame_changed(hwnd: int) -> None:
+    """Ask Win32/DWM to refresh non-client/composition state on an already-visible HWND."""
+    if sys.platform != "win32":
+        return
+    try:
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        # SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED
+        flags = 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020
+        user32.SetWindowPos(wintypes.HWND(int(hwnd)), 0, 0, 0, 0, 0, flags)
+    except Exception:
+        pass
+
+
+def _strip_native_caption_buttons(hwnd: int) -> None:
+    """Strip WS_SYSMENU & WS_MAXIMIZEBOX so Windows 10 DWM never paints ghost black — □ × buttons."""
+    if sys.platform != "win32":
+        return
+    try:
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        gwl_style = -16
+        ws_sysmenu = 0x00080000
+        ws_maximizebox = 0x00010000
+        swp_flags = 0x0001 | 0x0002 | 0x0004 | 0x0020  # NOSIZE | NOMOVE | NOZORDER | FRAMECHANGED
+        cur = user32.GetWindowLongW(wintypes.HWND(int(hwnd)), gwl_style)
+        desired = cur & ~ws_sysmenu & ~ws_maximizebox
+        if desired != cur:
+            user32.SetWindowLongW(wintypes.HWND(int(hwnd)), gwl_style, desired)
+            user32.SetWindowPos(wintypes.HWND(int(hwnd)), 0, 0, 0, 0, 0, swp_flags)
+    except Exception:
+        pass
+
+
+def _is_windows_transparency_enabled() -> bool:
+    """Check whether Windows Settings -> Personalization -> Colors -> Transparency effects is ON."""
+    if sys.platform != "win32":
+        return True
+    try:
+        import winreg
+
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+        ) as key:
+            val, _ = winreg.QueryValueEx(key, "EnableTransparency")
+            return bool(val)
+    except Exception:
+        return True
+
+
+class ThinHelpTitleButton(TitleBarButton):
+    """Lightweight hairline-stroke circular '?' button matching Windows — and × stroke weight."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setFixedSize(46, 32)
+        self.setFocusPolicy(Qt.NoFocus)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        color, bg_color = self._getColors()
+
+        # Subtle hover/press tile matching minBtn/closeBtn
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(bg_color)
+        painter.drawRoundedRect(self.rect().adjusted(4, 2, -4, -2), 6, 6)
+
+        cx = self.width() / 2.0
+        cy = self.height() / 2.0
+
+        # Hairline circle matching MinimizeButton/CloseButton 1.1px visual weight
+        pen = QPen(color, 1.15)
+        pen.setCapStyle(Qt.RoundCap)
+        pen.setJoinStyle(Qt.RoundJoin)
+        painter.setPen(pen)
+        painter.setBrush(Qt.NoBrush)
+        r = 6.2
+        painter.drawEllipse(QRectF(cx - r, cy - r, r * 2.0, r * 2.0))
+
+        # Delicate '?' curve
+        path = QPainterPath()
+        path.moveTo(cx - 1.9, cy - 1.9)
+        path.cubicTo(cx - 1.9, cy - 3.6, cx + 2.0, cy - 3.6, cx + 2.0, cy - 1.6)
+        path.cubicTo(cx + 2.0, cy - 0.3, cx, cy - 0.1, cx, cy + 1.15)
+        painter.drawPath(path)
+
+        # Tiny bottom dot
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(color)
+        painter.drawEllipse(QRectF(cx - 0.75, cy + 2.55, 1.5, 1.5))
 
 
 class EngineCheckWorker(QThread):
     """Read-only background detector for internal/scrcpy.exe, adb.exe, and tools/AltSnap.exe."""
 
-    checked = Signal(bool, str, bool, str, bool)  # scrcpy_ok, ver, adb_ok, adb_detail, altsnap_ok
+    checked = Signal(bool, str, bool, str, bool)
 
     def __init__(self, paths: AppPaths, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -64,18 +257,174 @@ class EngineCheckWorker(QThread):
         self.checked.emit(scrcpy_ok, scrcpy_ver, adb_ok, adb_detail, altsnap_ok)
 
 
-class MainWindow(FluentWindow):
-    """Scrcpy Ultra Launcher main desktop window built on PySide6-Fluent-Widgets."""
+class BentoTitleBar(TitleBarBase):
+    """48px frosted top header: Logo + Title | Segmented Capsule Nav | Help + Min + Close."""
+
+    page_requested = Signal(str)
+    help_requested = Signal()
+
+    def __init__(self, paths: AppPaths, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setObjectName("TopHeaderBar")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setFixedHeight(48)
+        self.setDoubleClickEnabled(False)
+
+        # Compact control center does not need a maximize button; keep hidden/disabled for eventFilter safety
+        self.maxBtn.hide()
+        self.maxBtn.setFixedSize(0, 0)
+        self.maxBtn.setDisabled(True)
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(14, 0, 6, 0)
+        layout.setSpacing(8)
+
+        # Left: crisp logo + concise app name (balanced width for true center alignment)
+        left_box = QWidget(self)
+        left_box.setFixedWidth(154)
+        left_row = QHBoxLayout(left_box)
+        left_row.setContentsMargins(0, 0, 0, 0)
+        left_row.setSpacing(8)
+
+        self._logo_label = QLabel(left_box)
+        self._logo_label.setFixedSize(20, 20)
+        logo_path = paths.locate_logo_png()
+        if logo_path is not None and logo_path.is_file():
+            pix = QPixmap(str(logo_path)).scaled(20, 20, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            self._logo_label.setPixmap(pix)
+        left_row.addWidget(self._logo_label, 0, Qt.AlignVCenter)
+
+        self._title_label = QLabel("Scrcpy Ultra", left_box)
+        self._title_label.setObjectName("HeaderAppName")
+        left_row.addWidget(self._title_label, 1, Qt.AlignVCenter)
+        layout.addWidget(left_box, 0, Qt.AlignVCenter)
+
+        layout.addStretch(1)
+
+        # Center: Apple segmented capsule navigation bar
+        self._nav_track = QFrame(self)
+        self._nav_track.setObjectName("NavCapsuleTrack")
+        self._nav_track.setAttribute(Qt.WA_StyledBackground, True)
+        nav_row = QHBoxLayout(self._nav_track)
+        nav_row.setContentsMargins(3, 3, 3, 3)
+        nav_row.setSpacing(2)
+
+        self._nav_group = QButtonGroup(self)
+        self._nav_group.setExclusive(True)
+        self._nav_buttons: dict[str, QPushButton] = {}
+
+        for key in ("home", "wireless", "monitor", "settings"):
+            btn = QPushButton("", self._nav_track)
+            btn.setCheckable(True)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setFocusPolicy(Qt.NoFocus)
+            btn.setFixedHeight(28)
+            btn.setMinimumWidth(62)
+            btn.setProperty("navCapsule", "true")
+            btn.clicked.connect(lambda _=False, k=key: self.page_requested.emit(k))
+            self._nav_group.addButton(btn)
+            self._nav_buttons[key] = btn
+            nav_row.addWidget(btn)
+
+        self._nav_buttons["home"].setChecked(True)
+        layout.addWidget(self._nav_track, 0, Qt.AlignVCenter)
+
+        layout.addStretch(1)
+
+        # Right: unified thin-stroke Help (?) + Minimize (—) + Close (×) trio
+        right_box = QWidget(self)
+        right_box.setFixedWidth(154)
+        right_row = QHBoxLayout(right_box)
+        right_row.setContentsMargins(0, 0, 0, 0)
+        right_row.setSpacing(0)
+        right_row.addStretch(1)
+
+        self._help_btn = ThinHelpTitleButton(right_box)
+        self._help_btn.setCursor(Qt.PointingHandCursor)
+        self._help_btn.clicked.connect(self.help_requested.emit)
+        right_row.addWidget(self._help_btn, 0, Qt.AlignVCenter)
+
+        self.minBtn.setParent(right_box)
+        self.minBtn.setFixedSize(46, 32)
+        self.minBtn.setFocusPolicy(Qt.NoFocus)
+        right_row.addWidget(self.minBtn, 0, Qt.AlignVCenter)
+
+        self.closeBtn.setParent(right_box)
+        self.closeBtn.setFixedSize(46, 32)
+        self.closeBtn.setFocusPolicy(Qt.NoFocus)
+        right_row.addWidget(self.closeBtn, 0, Qt.AlignVCenter)
+
+        layout.addWidget(right_box, 0, Qt.AlignVCenter)
+        self.sync_theme()
+
+    def set_nav_labels(self, labels: dict[str, str], app_title: str, help_tooltip: str) -> None:
+        self._title_label.setText(app_title)
+        self._help_btn.setToolTip(help_tooltip)
+        for key, text in labels.items():
+            btn = self._nav_buttons.get(key)
+            if btn is not None:
+                btn.setText(text)
+
+    def set_active_tab(self, route_key: str) -> None:
+        btn = self._nav_buttons.get(route_key)
+        if btn is not None:
+            btn.setChecked(True)
+
+    def sync_theme(self) -> None:
+        """Keep Help (?), Minimize (—), and Close (×) crisp and visually unified across Light & Dark."""
+        dark = isDarkTheme()
+        fg = QColor("#F1F5F9") if dark else QColor("#0F172A")
+        hover_bg = QColor(255, 255, 255, 22) if dark else QColor(15, 23, 42, 16)
+        press_bg = QColor(255, 255, 255, 38) if dark else QColor(15, 23, 42, 28)
+
+        for btn in (self._help_btn, self.minBtn):
+            btn.setNormalColor(fg)
+            btn.setHoverColor(fg)
+            btn.setPressedColor(fg)
+            btn.setHoverBackgroundColor(hover_bg)
+            btn.setPressedBackgroundColor(press_bg)
+
+        self.closeBtn.setNormalColor(fg)
+        self.closeBtn.setHoverColor(QColor("#FFFFFF"))
+        self.closeBtn.setPressedColor(QColor("#FFFFFF"))
+        self.closeBtn.setHoverBackgroundColor(QColor("#E81123"))
+        self.closeBtn.setPressedBackgroundColor(QColor("#C50F1F"))
+
+    def mouseMoveEvent(self, e) -> None:  # noqa: N802
+        """Always delegate window drag to native Win32 SC_MOVE | HTCAPTION (zero Python move loop)."""
+        if sys.platform != "win32" or not (e.buttons() & Qt.LeftButton) or not self.canDrag(e.pos()):
+            return
+        startSystemMove(self.window(), e.globalPosition().toPoint())
+
+    def canDrag(self, pos: QPoint) -> bool:  # noqa: N802
+        """Allow dragging from blank header space and brand title, never interactive buttons."""
+        child = self.childAt(pos)
+        if child is None:
+            return True
+        if child in (self._title_label, self._logo_label):
+            return True
+        cur = child
+        while cur is not None and cur is not self:
+            if isinstance(cur, (QPushButton, TitleBarButton)) or cur is self._nav_track:
+                return False
+            cur = cur.parentWidget()
+        return True
+
+
+class MainWindow(FramelessWindow):
+    """Compact sidebar-free frosted glass Bento Control Center."""
 
     def __init__(self) -> None:
         super().__init__()
 
-        # Core services
+        # Core services (100% preserved)
         self._paths = AppPaths()
         self._config_manager = ConfigManager(self._paths.config_path)
         self._config: AppConfig = self._config_manager.load()
         self._i18n = I18n(self._config.language)
         self._altsnap = AltSnapManager(self._paths)
+        self._window_rounder = WindowRounder(self)
+        self._window_rounder.attached.connect(self._on_window_rounder_attached)
         self._pc_info = HardwareAdvisor.get_pc_info()
 
         # Runtime state
@@ -86,6 +435,13 @@ class MainWindow(FluentWindow):
         self._auto_config_done_once = False
         self._shutting_down = False
         self._hidden_for_pure_mode = False
+        self._is_frosted_active = False
+        self._native_win11_mica = False
+        self._active_accent_state = ACCENT_DISABLED
+        self._win11_acrylic_abgr = 0
+        self._in_size_move = False
+        self._win10_blur_initialized = False
+        self._applying_theme = False
 
         # Background workers
         self._monitor_worker: DeviceMonitorWorker | None = None
@@ -102,42 +458,174 @@ class MainWindow(FluentWindow):
         self._debounce_timer.setInterval(1000)
         self._debounce_timer.timeout.connect(self._on_hotplug_debounced)
 
-        # Configure window chrome & theme before laying out pages
-        self._setup_window()
+        # Build frameless frosted shell & pages
+        self._setup_shell()
+        self._init_pages()
         self._apply_theme(self._config.theme_mode, persist=False)
         qconfig.themeChanged.connect(self._on_system_theme_changed)
-
-        # Build pages and navigation
-        self._init_pages()
-        self._init_navigation()
-        self._apply_custom_qss()
         self._retranslate_all()
+        self.resize(780, 580)
+        self._center_on_screen()
 
-        # Kick off non-blocking startup tasks after event loop starts
+        # Non-blocking startup tasks
         QTimer.singleShot(80, self._startup_sequence)
 
-    # ------------------------------------------------------------ Window Init
-    def _setup_window(self) -> None:
+    # ------------------------------------------------------------ Frameless & Material
+    def updateFrameless(self) -> None:  # noqa: N802
+        """Use Qt 6.10+ safe frameless flags, immutable WA_TranslucentBackground, and zero native buttons."""
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAutoFillBackground(False)
+        self.setWindowFlags(Qt.Window | Qt.NoTitleBarBackgroundHint)
+        hwnd = int(self.winId())
+        self.windowEffect.addWindowAnimation(hwnd)
+        _strip_native_caption_buttons(hwnd)
+
+    def nativeEvent(self, eventType, message):  # noqa: N802
+        """Safeguard drag/resize against Win32 state-4 Acrylic latency via WM_ENTERSIZEMOVE/EXITSIZEMOVE."""
+        if sys.platform == "win32":
+            try:
+                msg = wintypes.MSG.from_address(int(message))
+                if msg.message == WM_ENTERSIZEMOVE:
+                    if self._active_accent_state == ACCENT_ENABLE_ACRYLICBLURBEHIND:
+                        self._in_size_move = True
+                        _set_win_accent_policy(
+                            int(self.winId()),
+                            ACCENT_ENABLE_BLURBEHIND,
+                            gradient_abgr=0,
+                            accent_flags=ACCENT_BORDER_ALL,
+                        )
+                elif msg.message == WM_EXITSIZEMOVE and self._in_size_move:
+                    self._in_size_move = False
+                    if self._active_accent_state == ACCENT_ENABLE_ACRYLICBLURBEHIND:
+                        _set_win_accent_policy(
+                            int(self.winId()),
+                            ACCENT_ENABLE_ACRYLICBLURBEHIND,
+                            gradient_abgr=self._win11_acrylic_abgr,
+                            accent_flags=ACCENT_BORDER_ALL,
+                        )
+            except Exception:
+                pass
+        return super().nativeEvent(eventType, message)
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        _strip_native_caption_buttons(int(self.winId()))
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        """Render 0%-noise silky Apple liquid glass glaze, subtle optical sheen, and 1px specular rim."""
+        painter = QPainter(self)
+        rect = self.rect()
+        dark = isDarkTheme()
+
+        if self._is_frosted_active:
+            if self._native_win11_mica:
+                painter.setCompositionMode(QPainter.CompositionMode_Source)
+                painter.fillRect(rect, Qt.transparent)
+            else:
+                # Pure noise-free single-layer glaze aligned to macOS NSVisualEffectView aesthetics
+                mat = self._config.window_material
+                if dark:
+                    glaze = QColor(20, 23, 32, 199) if mat == "mica" else QColor(17, 21, 30, 143)
+                else:
+                    glaze = QColor(245, 248, 253, 204) if mat == "mica" else QColor(246, 249, 254, 173)
+
+                painter.setCompositionMode(QPainter.CompositionMode_Source)
+                painter.fillRect(rect, glaze)
+
+                # Smooth linear top optical sheen (zero speckles, soft light refraction across top glass)
+                painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
+                sheen = QLinearGradient(0, 0, 0, rect.height())
+                if dark:
+                    top_alpha = 7 if mat == "mica" else 12  # ~2.7% soft / ~4.7% acrylic
+                    sheen.setColorAt(0.0, QColor(255, 255, 255, top_alpha))
+                    sheen.setColorAt(0.55, QColor(255, 255, 255, 0))
+                    sheen.setColorAt(1.0, QColor(255, 255, 255, 0))
+                else:
+                    top_alpha = 32 if mat == "mica" else 44
+                    sheen.setColorAt(0.0, QColor(255, 255, 255, top_alpha))
+                    sheen.setColorAt(0.45, QColor(255, 255, 255, 0))
+                    sheen.setColorAt(1.0, QColor(255, 255, 255, 0))
+                painter.fillRect(rect, sheen)
+
+                # Crisp 1px inner specular glass rim highlight
+                rim_color = QColor(255, 255, 255, 34) if dark else QColor(255, 255, 255, 190)
+                painter.setPen(QPen(rim_color, 1))
+                painter.setBrush(Qt.NoBrush)
+                painter.drawRect(rect.adjusted(0, 0, -1, -1))
+                if dark:
+                    painter.setPen(QPen(QColor(255, 255, 255, 50), 1))
+                    painter.drawLine(1, 0, rect.width() - 2, 0)
+        else:
+            p = current_palette(dark)
+            painter.setCompositionMode(QPainter.CompositionMode_Source)
+            painter.fillRect(rect, QColor(p.solid_canvas_bg))
+            painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
+            edge = QColor(255, 255, 255, 18) if dark else QColor(15, 23, 42, 20)
+            painter.setPen(QPen(edge, 1))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawRect(rect.adjusted(0, 0, -1, -1))
+        painter.end()
+
+    def _setup_shell(self) -> None:
         self.setWindowTitle(self._i18n.t("app_title"))
-        self.resize(1040, 740)
-        self.setMinimumSize(880, 620)
+        self.resize(780, 580)
+        self.setMinimumSize(740, 550)
+
+        # Keep WA_TranslucentBackground=True & autoFillBackground=False IMMUTABLE for the entire
+        # lifetime of MainWindow (never toggled at runtime; solid mode simply paints alpha=255 in paintEvent).
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAutoFillBackground(False)
+        self.setStyleSheet("MainWindow { background: transparent; }")
+
+        # Windows 10 (Build 19045): initialize DwmEnableBlurBehindWindow + ACCENT_ENABLE_BLURBEHIND (3)
+        # ONCE before first show() regardless of initial material (acrylic/mica/solid) and NEVER
+        # disable or mutate DWM state at runtime (calling ACCENT_DISABLED on a visible Win10 HWND
+        # degrades DWM blur luminance permanently until restart).
+        if not is_win11_or_newer() and _is_windows_transparency_enabled():
+            try:
+                hwnd = int(self.winId())
+                self.windowEffect.enableBlurBehindWindow(hwnd)
+                _set_win_accent_policy(
+                    hwnd,
+                    ACCENT_ENABLE_BLURBEHIND,
+                    gradient_abgr=0,
+                    accent_flags=ACCENT_BORDER_ALL,
+                )
+                self._win10_blur_initialized = True
+                self._active_accent_state = ACCENT_ENABLE_BLURBEHIND
+            except Exception:
+                pass
 
         icon_path = self._paths.locate_icon()
         if icon_path is not None:
             self.setWindowIcon(QIcon(str(icon_path)))
 
-        # Graceful non-Mica fallback on Windows 10 (prevents backdrop flicker)
-        if sys_build_number() < 22000:
-            self.setMicaEffectEnabled(False)
+        # Replace default TitleBar with our 48px integrated frosted BentoTitleBar
+        self._bento_title_bar = BentoTitleBar(self._paths, self)
+        self._bento_title_bar.page_requested.connect(self.switch_page)
+        self._bento_title_bar.help_requested.connect(self._open_tutorial_dialog)
+        self.setTitleBar(self._bento_title_bar)
 
-        # Harmonized Apple-style sidebar/titlebar chrome in both Light & Dark non-Mica modes
-        self.setCustomBackgroundColor("#ECEEF2", "#101115")
+        # Main vertical layout: TitleBar (48px) -> Page Stack (expanding)
+        self._root_widget = QWidget(self)
+        self._root_widget.setObjectName("MainRoot")
+        self._root_widget.setAttribute(Qt.WA_StyledBackground, True)
+        self._root_widget.setAutoFillBackground(False)
 
-        # Compact collapsible sidebar: stays sleek icon-rail at default width, expands on toggle
-        self.navigationInterface.setReturnButtonVisible(False)
-        self.navigationInterface.setExpandWidth(192)
-        self.navigationInterface.setMinimumExpandWidth(1260)
-        self.navigationInterface.setCollapsible(True)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        outer.addWidget(self._root_widget)
+
+        root_v = QVBoxLayout(self._root_widget)
+        root_v.setContentsMargins(0, 0, 0, 0)
+        root_v.setSpacing(0)
+        root_v.addWidget(self._bento_title_bar, 0)
+
+        self._stack = QStackedWidget(self._root_widget)
+        self._stack.setAutoFillBackground(False)
+        self._stack.setStyleSheet("QStackedWidget { background: transparent; border: none; }")
+        root_v.addWidget(self._stack, 1)
 
         self._center_on_screen()
 
@@ -150,38 +638,147 @@ class MainWindow(FluentWindow):
         y = geo.y() + (geo.height() - self.height()) // 2
         self.move(max(geo.x(), x), max(geo.y(), y))
 
+    def _enforce_transparent_containers(self) -> None:
+        """Guarantee no top-level or scroll container acquires an opaque fill after setTheme()."""
+        if self._shutting_down:
+            return
+        from PySide6.QtWidgets import QScrollArea
+
+        self.setAutoFillBackground(False)
+        self._root_widget.setAutoFillBackground(False)
+        self._stack.setAutoFillBackground(False)
+        if hasattr(self, "_pages"):
+            for page in self._pages.values():
+                page.setAutoFillBackground(False)
+        for sa in self.findChildren(QScrollArea):
+            sa.setAutoFillBackground(False)
+            sa.setStyleSheet("QScrollArea { border: none; background: transparent; }")
+            if sa.viewport() is not None:
+                sa.viewport().setAutoFillBackground(False)
+                sa.viewport().setStyleSheet("background: transparent;")
+        self.update()
+        self._root_widget.update()
+
+    def _apply_window_material(self, material: str, persist: bool = True) -> None:
+        material = material if material in ("acrylic", "mica", "solid") else "acrylic"
+        self._config.window_material = material
+
+        dark = isDarkTheme()
+        hwnd = int(self.winId())
+        can_frost = material in ("acrylic", "mica") and _is_windows_transparency_enabled()
+        frosted = False
+        native_mica = False
+        desired_accent = ACCENT_DISABLED
+        desired_abgr = 0
+
+        try:
+            _strip_native_caption_buttons(hwnd)
+
+            if is_win11_or_newer():
+                # Windows 11 path: native Acrylic (state 4) or native Mica
+                if material == "mica" and can_frost:
+                    if not self._native_win11_mica or self._active_accent_state != ACCENT_DISABLED:
+                        _set_win_accent_policy(hwnd, ACCENT_DISABLED)
+                    self.windowEffect.setMicaEffect(hwnd, isDarkMode=dark)
+                    frosted = True
+                    native_mica = True
+                    desired_accent = ACCENT_DISABLED
+                elif material == "acrylic" and can_frost:
+                    if self._native_win11_mica:
+                        _set_dwm_frame_margins(hwnd, 0, 0, 0, 0)
+                    tint_hex = "10141E28" if dark else "F4F7FC30"
+                    desired_abgr = _rgba_hex_to_abgr_uint(tint_hex)
+                    if self._active_accent_state != ACCENT_ENABLE_ACRYLICBLURBEHIND or self._win11_acrylic_abgr != desired_abgr:
+                        self.windowEffect.enableBlurBehindWindow(hwnd)
+                        _set_win_accent_policy(
+                            hwnd,
+                            ACCENT_ENABLE_ACRYLICBLURBEHIND,
+                            gradient_abgr=desired_abgr,
+                            accent_flags=ACCENT_BORDER_ALL,
+                        )
+                    frosted = True
+                    desired_accent = ACCENT_ENABLE_ACRYLICBLURBEHIND
+                else:
+                    if self._native_win11_mica:
+                        _set_dwm_frame_margins(hwnd, 0, 0, 1, 0)
+                    if self._active_accent_state != ACCENT_DISABLED:
+                        _set_win_accent_policy(hwnd, ACCENT_DISABLED)
+                    frosted = False
+                    desired_accent = ACCENT_DISABLED
+            else:
+                # Windows 10 (Build 19045) zero-runtime-DWM-mutation path:
+                # State 3 (ACCENT_ENABLE_BLURBEHIND) stays permanently active for the entire window
+                # lifetime. Solid mode paints 100% opaque alpha=255 in paintEvent + opaque card QSS
+                # (zero bleed, zero drag latency, zero DWM brightness degradation on round-trip!).
+                if not self._win10_blur_initialized and _is_windows_transparency_enabled():
+                    self.windowEffect.enableBlurBehindWindow(hwnd)
+                    _set_win_accent_policy(
+                        hwnd,
+                        ACCENT_ENABLE_BLURBEHIND,
+                        gradient_abgr=0,
+                        accent_flags=ACCENT_BORDER_ALL,
+                    )
+                    self._win10_blur_initialized = True
+                    self._active_accent_state = ACCENT_ENABLE_BLURBEHIND
+
+                frosted = bool(material in ("acrylic", "mica") and can_frost)
+                desired_accent = self._active_accent_state
+        except Exception:
+            frosted = False
+            native_mica = False
+            desired_accent = ACCENT_DISABLED
+
+        self._is_frosted_active = frosted
+        self._native_win11_mica = native_mica
+        self._active_accent_state = desired_accent
+        self._win11_acrylic_abgr = desired_abgr
+        self._in_size_move = False
+
+        # Never mutate top-level MainWindow stylesheet at runtime; style ONLY child MainRoot!
+        self._root_widget.setStyleSheet(build_app_qss(dark=dark, frosted=frosted, material=material))
+        if hasattr(self, "_settings_page"):
+            self._settings_page.set_material_selection(material)
+        self._enforce_transparent_containers()
+        if persist:
+            self._config_manager.save(self._config)
+
+    # ------------------------------------------------------------ Pages & Nav
     def _init_pages(self) -> None:
-        self._home_page = HomePage(self._i18n, self._config, self)
-        self._home_page.setObjectName("homeInterface")
-
-        self._wireless_page = WirelessPage(self._i18n, self._config.last_ip, self)
-        self._wireless_page.setObjectName("wirelessInterface")
-
-        self._monitor_page = MonitorPage(self._i18n, self)
-        self._monitor_page.setObjectName("monitorInterface")
-
+        self._home_page = HomePage(self._i18n, self._config, self._stack)
+        self._wireless_page = WirelessPage(self._i18n, self._config.last_ip, self._stack)
+        self._monitor_page = MonitorPage(self._i18n, self._stack)
         self._settings_page = SettingsPage(
-            self._i18n,
-            self._paths,
-            self._pc_info,
-            current_theme=self._config.theme_mode,
-            parent=self,
+            self._i18n, self._paths, self._pc_info, self._config, self._stack
         )
-        self._settings_page.setObjectName("settingsInterface")
+
+        self._pages: dict[str, QWidget] = {
+            "home": self._home_page,
+            "wireless": self._wireless_page,
+            "monitor": self._monitor_page,
+            "settings": self._settings_page,
+        }
+        for page in self._pages.values():
+            self._stack.addWidget(page)
 
         # Home page connections
-        self._home_page.refresh_requested.connect(self._trigger_device_scan)
-        self._home_page.open_wireless_requested.connect(lambda: self.switchTo(self._wireless_page))
-        self._home_page.open_guide_requested.connect(self._open_tutorial_dialog)
+        self._home_page.refresh_requested.connect(
+            lambda: self._trigger_device_scan(allow_auto_recovery=True)
+        )
+        self._home_page.reset_adb_requested.connect(self._trigger_deep_adb_reset)
+        self._home_page.open_wireless_requested.connect(lambda: self.switch_page("wireless"))
         self._home_page.device_selected.connect(self._on_device_selected)
         self._home_page.preset_selected.connect(self._on_preset_selected)
         self._home_page.params_changed.connect(self._on_config_mutated)
+        self._home_page.av1_selected_notice.connect(self._on_av1_selected)
+        self._home_page.rounded_corners_changed.connect(self._on_rounded_corners_changed)
         self._home_page.altsnap_toggled.connect(self._on_altsnap_toggled)
         self._home_page.start_mirror_requested.connect(self._start_mirroring)
         self._home_page.stop_mirror_requested.connect(self._stop_mirroring)
 
         # Wireless page connections
-        self._wireless_page.refresh_requested.connect(self._trigger_device_scan)
+        self._wireless_page.refresh_requested.connect(
+            lambda: self._trigger_device_scan(allow_auto_recovery=True)
+        )
         self._wireless_page.wizard_requested.connect(self._start_wireless_wizard)
         self._wireless_page.manual_connect_requested.connect(self._start_manual_connect)
         self._wireless_page.disconnect_requested.connect(self._confirm_disconnect_one)
@@ -189,7 +786,7 @@ class MainWindow(FluentWindow):
         self._wireless_page.delete_history_requested.connect(self._delete_wireless_history)
 
         # Monitor page connections
-        self._monitor_page.back_to_home_requested.connect(lambda: self.switchTo(self._home_page))
+        self._monitor_page.back_to_home_requested.connect(lambda: self.switch_page("home"))
         self._monitor_page.start_mirror_requested.connect(self._start_mirroring)
         self._monitor_page.stop_mirror_requested.connect(self._stop_mirroring)
         self._monitor_page.logs_copied.connect(
@@ -201,88 +798,78 @@ class MainWindow(FluentWindow):
 
         # Settings page connections
         self._settings_page.theme_changed.connect(lambda mode: self._apply_theme(mode, persist=True))
+        self._settings_page.material_changed.connect(
+            lambda mat: self._apply_window_material(mat, persist=True)
+        )
         self._settings_page.language_changed.connect(self._on_language_changed)
+        self._settings_page.runtime_pref_changed.connect(self._on_config_mutated)
         self._settings_page.rescan_engine_requested.connect(lambda: self._run_engine_check(notify=True))
-        self._settings_page.open_guide_requested.connect(self._open_tutorial_dialog)
 
-    def _init_navigation(self) -> None:
-        t = self._i18n.t
-        self._nav_home = self.addSubInterface(
-            self._home_page, FluentIcon.HOME, t("nav_home"), NavigationItemPosition.TOP
-        )
-        self._nav_wireless = self.addSubInterface(
-            self._wireless_page, FluentIcon.WIFI, t("nav_wireless"), NavigationItemPosition.TOP
-        )
-        self._nav_monitor = self.addSubInterface(
-            self._monitor_page, FluentIcon.COMMAND_PROMPT, t("nav_monitor"), NavigationItemPosition.TOP
-        )
-        self._nav_guide = self.navigationInterface.addItem(
-            routeKey="quickGuideAction",
-            icon=FluentIcon.HELP,
-            text=t("nav_guide"),
-            onClick=self._open_tutorial_dialog,
-            selectable=False,
-            position=NavigationItemPosition.BOTTOM,
-        )
-        self._nav_settings = self.addSubInterface(
-            self._settings_page, FluentIcon.SETTING, t("nav_settings"), NavigationItemPosition.BOTTOM
-        )
-        self.switchTo(self._home_page)
+        self.switch_page("home")
+
+    def switch_page(self, route_key: str) -> None:
+        page = self._pages.get(route_key)
+        if page is not None:
+            self._stack.setCurrentWidget(page)
+            self._bento_title_bar.set_active_tab(route_key)
 
     # ------------------------------------------------------------ Startup Flow
     def _startup_sequence(self) -> None:
         if self._shutting_down:
             return
 
-        # 1. Read-only check of internal/ & tools/
         self._run_engine_check(notify=False)
 
-        # 2. AltSnap drag assist (only if enabled & binary present; silently degrades otherwise)
         altsnap_available = self._altsnap.is_available()
         self._home_page.set_altsnap_available(altsnap_available)
         if self._config.altsnap_enabled:
             self._start_altsnap_if_available()
 
-        # 3. Initial async ADB device scan & hotplug monitor
-        self._trigger_device_scan()
-        self._start_device_monitor()
+        # Run initial ADB scan BEFORE starting DeviceMonitorWorker to prevent cold-start daemon race
+        self._trigger_device_scan(allow_auto_recovery=True)
 
-        # 4. Show onboarding tutorial for first-time users
         if self._config.show_tutorial:
-            QTimer.singleShot(700, self._open_tutorial_dialog)
+            QTimer.singleShot(650, self._open_tutorial_dialog)
 
     # ---------------------------------------------------------- Theme & Locale
     def _apply_theme(self, mode: str, persist: bool = True) -> None:
         mode = mode if mode in ("light", "dark", "auto") else "auto"
         self._config.theme_mode = mode
 
-        theme_map = {
-            "light": Theme.LIGHT,
-            "dark": Theme.DARK,
-            "auto": Theme.AUTO,
-        }
-        setTheme(theme_map[mode], save=False)
-        setThemeColor("#0A84FF" if isDarkTheme() else "#007AFF", save=False)
+        theme_map = {"light": Theme.LIGHT, "dark": Theme.DARK, "auto": Theme.AUTO}
+        self._applying_theme = True
+        try:
+            setTheme(theme_map[mode], save=False)
+            setThemeColor("#0A84FF" if isDarkTheme() else "#007AFF", save=False)
+        finally:
+            self._applying_theme = False
 
-        if hasattr(self, "_home_page"):
-            self._apply_custom_qss()
+        self._bento_title_bar.sync_theme()
+        self._apply_window_material(self._config.window_material, persist=False)
+
+        if hasattr(self, "_monitor_page"):
             self._monitor_page.recolor_logs()
+        if hasattr(self, "_settings_page"):
             self._settings_page.set_theme_selection(mode)
+
+        # Post-signal safeguard after qfluentwidgets finishes internal style updates
+        QTimer.singleShot(0, self._enforce_transparent_containers)
 
         if persist:
             self._config_manager.save(self._config)
 
     def _on_system_theme_changed(self, _theme: Theme) -> None:
-        if self._shutting_down or not hasattr(self, "_home_page"):
+        if self._shutting_down or self._applying_theme:
             return
-        setThemeColor("#0A84FF" if isDarkTheme() else "#007AFF", save=False)
-        self._apply_custom_qss()
+        self._applying_theme = True
+        try:
+            setThemeColor("#0A84FF" if isDarkTheme() else "#007AFF", save=False)
+        finally:
+            self._applying_theme = False
+        self._bento_title_bar.sync_theme()
+        self._apply_window_material(self._config.window_material, persist=False)
         self._monitor_page.recolor_logs()
-
-    def _apply_custom_qss(self) -> None:
-        qss = build_app_qss()
-        for page in (self._home_page, self._wireless_page, self._monitor_page, self._settings_page):
-            page.setStyleSheet(qss)
+        QTimer.singleShot(0, self._enforce_transparent_containers)
 
     def _on_language_changed(self, lang: str) -> None:
         if lang == self._i18n.lang:
@@ -295,12 +882,16 @@ class MainWindow(FluentWindow):
     def _retranslate_all(self) -> None:
         t = self._i18n.t
         self.setWindowTitle(t("app_title"))
-        self._nav_home.setText(t("nav_home"))
-        self._nav_wireless.setText(t("nav_wireless"))
-        self._nav_monitor.setText(t("nav_monitor"))
-        self._nav_guide.setText(t("nav_guide"))
-        self._nav_settings.setText(t("nav_settings"))
-
+        self._bento_title_bar.set_nav_labels(
+            {
+                "home": t("nav_home"),
+                "wireless": t("nav_wireless"),
+                "monitor": t("nav_monitor"),
+                "settings": t("nav_settings"),
+            },
+            app_title=t("app_title"),
+            help_tooltip=t("nav_guide"),
+        )
         self._home_page.retranslate_ui()
         self._wireless_page.retranslate_ui()
         self._monitor_page.retranslate_ui()
@@ -353,6 +944,35 @@ class MainWindow(FluentWindow):
             if self._altsnap.stop():
                 self._log(self._i18n.t("log_altsnap_stopped"))
 
+    def _on_av1_selected(self) -> None:
+        self._toast_warning(
+            self._i18n.t("av1_warning_text"),
+            title=self._i18n.t("av1_warning_title"),
+            duration=5500,
+        )
+
+    def _on_rounded_corners_changed(
+        self, enabled: bool, radius: int, style: str, smooth_bezel: bool
+    ) -> None:
+        self._window_rounder.update_settings(
+            enabled=enabled, radius=radius, mode=style, smooth_bezel=smooth_bezel
+        )
+
+    def _on_window_rounder_attached(self, _hwnd: int) -> None:
+        if not self._config.rounded_corners:
+            return
+        if self._config.corner_style == "native" and is_win11_or_newer():
+            self._log(self._i18n.t("log_rounder_attached_native"))
+        else:
+            bezel_state = "ON" if self._config.smooth_bezel else "OFF"
+            self._log(
+                self._i18n.t(
+                    "log_rounder_attached",
+                    radius=self._config.corner_radius,
+                    bezel=bezel_state,
+                )
+            )
+
     # -------------------------------------------------------- Device Discovery
     def _start_device_monitor(self) -> None:
         if self._monitor_worker is not None and self._monitor_worker.isRunning():
@@ -374,20 +994,41 @@ class MainWindow(FluentWindow):
         self._log(self._i18n.t("log_hotplug_triggered"))
         self._trigger_device_scan()
 
-    def _trigger_device_scan(self) -> None:
+    def _trigger_device_scan(
+        self,
+        *,
+        allow_auto_recovery: bool = False,
+        force_deep_reset: bool = False,
+    ) -> None:
         if self._shutting_down:
             return
         if self._scan_worker is not None and self._scan_worker.isRunning():
             return
 
         self._home_page.set_scanning(True)
-        self._log(self._i18n.t("log_refreshing"))
+        self._log(self._i18n.t("log_resetting_adb" if force_deep_reset else "log_refreshing"))
 
-        worker = DeviceScanWorker(self._paths.locate_adb(), self)
+        worker = DeviceScanWorker(
+            self._paths.locate_adb(),
+            allow_auto_recovery=allow_auto_recovery,
+            force_deep_reset=force_deep_reset,
+            parent=self,
+        )
+        worker.log_message.connect(self._log)
         worker.scan_finished.connect(self._on_scan_finished)
         worker.finished.connect(worker.deleteLater)
         self._scan_worker = worker
         worker.start()
+
+    def _trigger_deep_adb_reset(self) -> None:
+        if self._shutting_down:
+            return
+        if self._scan_worker is not None and self._scan_worker.isRunning():
+            return
+        if self._monitor_worker is not None:
+            self._monitor_worker.stop()
+            self._monitor_worker = None
+        self._trigger_device_scan(allow_auto_recovery=True, force_deep_reset=True)
 
     def _on_scan_finished(self, result: ScanResult) -> None:
         self._scan_worker = None
@@ -409,7 +1050,6 @@ class MainWindow(FluentWindow):
 
         self._devices = result.ready_devices
 
-        # Resolve target selected serial
         available_serials = [d.serial for d in self._devices]
         if self._pending_wireless_serial and self._pending_wireless_serial in available_serials:
             self._selected_serial = self._pending_wireless_serial
@@ -417,7 +1057,6 @@ class MainWindow(FluentWindow):
             dev = self._find_device(self._selected_serial)
             if dev is not None:
                 self._log(t("log_auto_select", name=dev.display_name(t("device_wireless_suffix"))))
-                # Update wireless history with friendly device model name
                 self._config_manager.record_wireless_connection(
                     self._config, dev.serial, dev.friendly_model
                 )
@@ -425,7 +1064,6 @@ class MainWindow(FluentWindow):
         elif self._selected_serial not in available_serials:
             self._selected_serial = available_serials[0] if available_serials else ""
 
-        # Sync device friendly names back into wireless history records
         history_updated = False
         for dev in self._devices:
             if dev.is_wireless:
@@ -436,12 +1074,12 @@ class MainWindow(FluentWindow):
         if history_updated:
             self._config_manager.save(self._config)
 
-        # Push device updates to all pages
         self._home_page.set_devices(
             self._devices,
             self._selected_serial,
             offline_count=len(result.offline_serials),
             unauth_count=len(result.unauthorized_serials),
+            usb_hint=result.usb_hint,
         )
         self._wireless_page.set_devices_and_history(
             self._devices,
@@ -449,6 +1087,13 @@ class MainWindow(FluentWindow):
             last_ip=self._config.last_ip,
         )
         self._monitor_page.set_has_device(bool(self._devices))
+
+        if self._monitor_worker is None or not self._monitor_worker.isRunning():
+            self._start_device_monitor()
+
+        if result.recovered_via_reset:
+            self._log(t("log_adb_recovered"))
+            self._toast_success(t("toast_adb_recovered"))
 
         if self._devices:
             self._log(t("log_found_devices", count=len(self._devices)))
@@ -581,7 +1226,11 @@ class MainWindow(FluentWindow):
             self._wireless_page.set_devices_and_history(
                 self._devices, self._config.wireless_history, last_ip=self._config.last_ip
             )
-            self._toast_success(t("wizard_success_msg", target=target), title=t("wizard_success_title"), duration=5000)
+            self._toast_success(
+                t("wizard_success_msg", target=target),
+                title=t("wizard_success_title"),
+                duration=5000,
+            )
             QTimer.singleShot(450, self._trigger_device_scan)
         else:
             self._wireless_page.set_wizard_state(running=False, succeeded=False)
@@ -627,7 +1276,11 @@ class MainWindow(FluentWindow):
             self._wireless_page.set_devices_and_history(
                 self._devices, self._config.wireless_history, last_ip=self._config.last_ip
             )
-            self._toast_success(t("wizard_success_msg", target=target), title=t("wizard_success_title"), duration=4000)
+            self._toast_success(
+                t("wizard_success_msg", target=target),
+                title=t("wizard_success_title"),
+                duration=4000,
+            )
             QTimer.singleShot(450, self._trigger_device_scan)
         else:
             msg = t("log_adb_timeout") if detail == "timeout" else t("log_wireless_failed", output=detail)
@@ -710,11 +1363,9 @@ class MainWindow(FluentWindow):
             self._toast_error(t("toast_scrcpy_missing"))
             return
 
-        # Persist user's confirmed settings
         self._config.user_has_custom_settings = True
         self._config_manager.save(self._config)
 
-        # Ensure AltSnap is active if user kept it enabled
         if self._config.altsnap_enabled and self._altsnap.is_available():
             self._altsnap.ensure_running()
 
@@ -742,7 +1393,7 @@ class MainWindow(FluentWindow):
         self._log("=" * 52)
 
         worker = ScrcpyWorker(spec, self)
-        worker.started_ok.connect(lambda: self._on_scrcpy_started(spec))
+        worker.started_ok.connect(lambda pid: self._on_scrcpy_started(spec, pid))
         worker.launch_failed.connect(self._on_scrcpy_launch_failed)
         worker.log_line.connect(self._log)
         worker.fps_updated.connect(self._on_scrcpy_fps_updated)
@@ -756,9 +1407,16 @@ class MainWindow(FluentWindow):
             self._log(self._i18n.t("log_scrcpy_stopping"))
             self._scrcpy_worker.stop_session()
 
-    def _on_scrcpy_started(self, spec: LaunchSpec) -> None:
+    def _on_scrcpy_started(self, spec: LaunchSpec, pid: int) -> None:
         t = self._i18n.t
         self._log(t("log_scrcpy_launched"))
+        self._window_rounder.attach(
+            pid=pid,
+            enabled=self._config.rounded_corners,
+            radius=self._config.corner_radius,
+            mode=self._config.corner_style,
+            smooth_bezel=self._config.smooth_bezel,
+        )
         self._home_page.set_mirroring_state(True)
         self._monitor_page.set_session_state(
             running=True,
@@ -768,15 +1426,15 @@ class MainWindow(FluentWindow):
         )
 
         if self._config.show_log_on_start:
-            self.switchTo(self._monitor_page)
+            self.switch_page("monitor")
         else:
-            # Pure mirror mode: hide launcher cleanly until scrcpy closes
             self._log(t("log_scrcpy_pure_mode"))
             self._hidden_for_pure_mode = True
             self.hide()
 
     def _on_scrcpy_launch_failed(self, err: str) -> None:
         self._scrcpy_worker = None
+        self._window_rounder.detach()
         msg = self._i18n.t("log_launch_failed", e=err)
         self._log(msg)
         self._toast_error(msg)
@@ -789,6 +1447,7 @@ class MainWindow(FluentWindow):
 
     def _on_scrcpy_exited(self, return_code: int, was_user_stopped: bool) -> None:
         self._scrcpy_worker = None
+        self._window_rounder.detach()
         if self._shutting_down:
             return
 
@@ -805,12 +1464,10 @@ class MainWindow(FluentWindow):
             elif return_code == 1:
                 self._log(t("diag_code_1"))
 
-        # Exit launcher automatically if user opted in (routes through unified closeEvent cleanup)
         if self._config.auto_exit_on_close and not was_user_stopped:
             self.close()
             return
 
-        # Restore window if hidden in Pure Mode
         if self._hidden_for_pure_mode:
             self._hidden_for_pure_mode = False
             self.showNormal()
@@ -818,14 +1475,14 @@ class MainWindow(FluentWindow):
             self.activateWindow()
 
         if return_code != 0 and not was_user_stopped:
-            self.switchTo(self._monitor_page)
+            self.switch_page("monitor")
             self._toast_warning(t("toast_mirror_ended_err", code=return_code), duration=5000)
 
         QTimer.singleShot(500, self._trigger_device_scan)
 
     # --------------------------------------------------------- Dialogs & Logs
     def _open_tutorial_dialog(self) -> None:
-        dlg = TutorialDialog(self._i18n, self)
+        dlg = TutorialDialog(self._i18n, self, window_material=self._config.window_material)
         dlg.exec()
         if dlg.dont_show_again and self._config.show_tutorial:
             self._config.show_tutorial = False
@@ -880,21 +1537,19 @@ class MainWindow(FluentWindow):
 
     # -------------------------------------------------------- Unified Cleanup
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
-        """Terminate all child processes/threads and release internal/ file locks cleanly."""
+        """Terminate all workers, overlays, and child processes cleanly on exit."""
         self._shutting_down = True
         self._debounce_timer.stop()
 
-        # 1. Stop `adb track-devices` monitor so internal/adb.exe is released
         if self._monitor_worker is not None:
             self._monitor_worker.stop()
             self._monitor_worker = None
 
-        # 2. Terminate active scrcpy session so internal/scrcpy.exe & DLLs are released
+        self._window_rounder.detach()
         if self._scrcpy_worker is not None:
             self._scrcpy_worker.stop_session()
             self._scrcpy_worker = None
 
-        # 3. Wait briefly for any short-lived background workers
         for attr in ("_scan_worker", "_engine_worker", "_wizard_worker", "_connect_worker", "_disconnect_worker"):
             worker = getattr(self, attr, None)
             if worker is not None and worker.isRunning():
@@ -902,10 +1557,6 @@ class MainWindow(FluentWindow):
                 worker.wait(1500)
             setattr(self, attr, None)
 
-        # 4. Stop AltSnap ONLY if we launched it
         self._altsnap.stop()
-
-        # 5. Persist configuration atomically
         self._config_manager.save(self._config)
-
         super().closeEvent(event)

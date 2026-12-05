@@ -1,9 +1,9 @@
-"""Reusable refined cards, status pills, inline callouts, and chip selectors."""
+"""Reusable Bento Control Center components: glass cards, pills, primary button, stepper, switches."""
 
 from __future__ import annotations
 
-from PySide6.QtCore import QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QMouseEvent, QPainter, QPen
+from PySide6.QtCore import QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QMouseEvent, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup,
     QFrame,
@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from qfluentwidgets import FluentIcon, IconWidget, Slider, SwitchButton
+from qfluentwidgets import FluentIcon, IconWidget, Slider, SwitchButton, Theme
 
 from ui.styles.theme_qss import current_palette
 
@@ -30,13 +30,13 @@ class HairlineDivider(QFrame):
 
 
 class StatusDot(QWidget):
-    """Anti-aliased circular status dot (7px–8px)."""
+    """Anti-aliased circular status indicator dot."""
 
     TONE_COLORS = {
         "emerald": "#10B981",
         "blue": "#0A84FF",
         "amber": "#F59E0B",
-        "rose": "#EF4444",
+        "rose": "#FF453A",
         "neutral": "#94A3B8",
     }
 
@@ -58,7 +58,7 @@ class StatusDot(QWidget):
 
 
 class StatusPill(QFrame):
-    """Rounded status capsule with optional colored live indicator dot."""
+    """Compact rounded status capsule with optional live status dot."""
 
     def __init__(
         self,
@@ -71,12 +71,13 @@ class StatusPill(QFrame):
         self.setObjectName("StatusPill")
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.setProperty("tone", tone)
+        self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 4, 10, 4)
-        layout.setSpacing(6)
+        layout.setContentsMargins(8, 3, 8, 3)
+        layout.setSpacing(5)
 
-        self._dot = StatusDot(tone=tone, size=7, parent=self)
+        self._dot = StatusDot(tone=tone, size=6, parent=self)
         self._dot.setVisible(show_dot)
         layout.addWidget(self._dot, 0, Qt.AlignVCenter)
 
@@ -94,8 +95,92 @@ class StatusPill(QFrame):
             self._dot.setVisible(show_dot)
 
 
+def make_thin_help_icon(color: str = "#F1F5F9") -> QIcon:
+    """Create a crisp HiDPI hairline circular '?' icon matching ThinHelpTitleButton stroke weight."""
+    pix = QPixmap(32, 32)
+    pix.setDevicePixelRatio(2.0)
+    pix.fill(Qt.transparent)
+    painter = QPainter(pix)
+    painter.setRenderHint(QPainter.Antialiasing)
+
+    cx, cy = 8.0, 8.0
+    pen = QPen(QColor(color), 1.15)
+    pen.setCapStyle(Qt.RoundCap)
+    pen.setJoinStyle(Qt.RoundJoin)
+    painter.setPen(pen)
+    painter.setBrush(Qt.NoBrush)
+    r = 6.0
+    painter.drawEllipse(QRectF(cx - r, cy - r, r * 2.0, r * 2.0))
+
+    path = QPainterPath()
+    path.moveTo(cx - 1.85, cy - 1.85)
+    path.cubicTo(cx - 1.85, cy - 3.5, cx + 1.95, cy - 3.5, cx + 1.95, cy - 1.55)
+    path.cubicTo(cx + 1.95, cy - 0.3, cx, cy - 0.1, cx, cy + 1.1)
+    painter.drawPath(path)
+
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(QColor(color))
+    painter.drawEllipse(QRectF(cx - 0.72, cy + 2.5, 1.44, 1.44))
+    painter.end()
+    return QIcon(pix)
+
+
+def make_stop_square_icon(color: str = "#FFFFFF") -> QIcon:
+    """Create a crisp HiDPI rounded-square stop glyph (■) for Danger/Stop buttons."""
+    pix = QPixmap(28, 28)
+    pix.setDevicePixelRatio(2.0)
+    pix.fill(Qt.transparent)
+    painter = QPainter(pix)
+    painter.setRenderHint(QPainter.Antialiasing)
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(QColor(color))
+    painter.drawRoundedRect(QRectF(2.5, 2.5, 9.0, 9.0), 2.2, 2.2)
+    painter.end()
+    return QIcon(pix)
+
+
+class ApplePrimaryButton(QPushButton):
+    """High-contrast Apple Blue (or Danger Red) button with guaranteed pure white text & vector icon."""
+
+    def __init__(
+        self,
+        icon: FluentIcon | None = None,
+        text: str = "",
+        danger: bool = False,
+        stop_icon: bool = False,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__("", parent)
+        self.setObjectName("DangerButton" if danger else "ApplePrimaryButton")
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.NoFocus)
+        self._fluent_icon = icon
+        self._stop_icon = stop_icon
+        self.setIconSize(QSize(13, 13))
+        self._sync_icon()
+        self.setText(text)
+
+    def setText(self, text: str) -> None:  # noqa: N802
+        clean = text.lstrip()
+        has_icon = self._fluent_icon is not None or self._stop_icon
+        super().setText(f" {clean}" if (has_icon and clean) else clean)
+
+    def set_fluent_icon(self, icon: FluentIcon | None) -> None:
+        self._fluent_icon = icon
+        self._stop_icon = False
+        self._sync_icon()
+        self.setText(self.text())
+
+    def _sync_icon(self) -> None:
+        if self._stop_icon:
+            self.setIcon(make_stop_square_icon("#FFFFFF"))
+        elif self._fluent_icon is not None:
+            # Theme.DARK forces pure white SVG stroke regardless of active Light/Dark app theme
+            self.setIcon(self._fluent_icon.icon(Theme.DARK))
+
+
 class InlineBanner(QFrame):
-    """Non-blocking contextual callout bar with icon and clean typography."""
+    """Compact non-blocking contextual callout bar."""
 
     def __init__(
         self,
@@ -111,16 +196,16 @@ class InlineBanner(QFrame):
         self.setProperty("variant", variant)
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(12, 10, 12, 10)
-        layout.setSpacing(10)
+        layout.setContentsMargins(10, 7, 10, 7)
+        layout.setSpacing(8)
 
         self._icon = IconWidget(icon, self)
-        self._icon.setFixedSize(16, 16)
+        self._icon.setFixedSize(14, 14)
         layout.addWidget(self._icon, 0, Qt.AlignTop)
 
         text_col = QVBoxLayout()
         text_col.setContentsMargins(0, 0, 0, 0)
-        text_col.setSpacing(2)
+        text_col.setSpacing(1)
 
         self._title_label = QLabel(title, self)
         self._title_label.setWordWrap(True)
@@ -145,47 +230,14 @@ class InlineBanner(QFrame):
         self.style().polish(self)
 
 
-class PageHeader(QWidget):
-    """Standardized top page title + subtitle + optional right action slot."""
-
-    def __init__(self, title: str = "", subtitle: str = "", parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        root = QHBoxLayout(self)
-        root.setContentsMargins(0, 0, 0, 4)
-        root.setSpacing(16)
-
-        text_col = QVBoxLayout()
-        text_col.setContentsMargins(0, 0, 0, 0)
-        text_col.setSpacing(4)
-
-        self.title_label = QLabel(title, self)
-        self.title_label.setObjectName("PageTitle")
-        text_col.addWidget(self.title_label)
-
-        self.subtitle_label = QLabel(subtitle, self)
-        self.subtitle_label.setObjectName("PageSubtitle")
-        self.subtitle_label.setWordWrap(True)
-        text_col.addWidget(self.subtitle_label)
-
-        root.addLayout(text_col, 1)
-
-        self.action_layout = QHBoxLayout()
-        self.action_layout.setContentsMargins(0, 0, 0, 0)
-        self.action_layout.setSpacing(8)
-        root.addLayout(self.action_layout, 0)
-
-    def set_texts(self, title: str, subtitle: str) -> None:
-        self.title_label.setText(title)
-        self.subtitle_label.setText(subtitle)
-
-
 class AppleCard(QFrame):
-    """Elevated 12px rounded card with optional icon header and clean 20px padding."""
+    """Compact frosted Bento glass card with optional header and crisp 1px border."""
 
     def __init__(
         self,
         title: str = "",
         icon: FluentIcon | None = None,
+        compact: bool = True,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -193,18 +245,23 @@ class AppleCard(QFrame):
         self.setAttribute(Qt.WA_StyledBackground, True)
 
         self._outer = QVBoxLayout(self)
-        self._outer.setContentsMargins(20, 18, 20, 18)
-        self._outer.setSpacing(14)
+        if compact:
+            self._outer.setContentsMargins(14, 12, 14, 12)
+            self._outer.setSpacing(9)
+        else:
+            self._outer.setContentsMargins(16, 14, 16, 14)
+            self._outer.setSpacing(11)
 
         self.header_widget = QWidget(self)
+        self.header_widget.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.header_layout = QHBoxLayout(self.header_widget)
         self.header_layout.setContentsMargins(0, 0, 0, 0)
-        self.header_layout.setSpacing(8)
+        self.header_layout.setSpacing(7)
 
         self._icon_widget: IconWidget | None = None
         if icon is not None:
             self._icon_widget = IconWidget(icon, self.header_widget)
-            self._icon_widget.setFixedSize(16, 16)
+            self._icon_widget.setFixedSize(14, 14)
             self.header_layout.addWidget(self._icon_widget, 0, Qt.AlignVCenter)
 
         self.title_label = QLabel(title, self.header_widget)
@@ -217,7 +274,7 @@ class AppleCard(QFrame):
 
         self.body_layout = QVBoxLayout()
         self.body_layout.setContentsMargins(0, 0, 0, 0)
-        self.body_layout.setSpacing(12)
+        self.body_layout.setSpacing(8 if compact else 10)
         self._outer.addLayout(self.body_layout)
 
     def set_title(self, title: str) -> None:
@@ -226,7 +283,7 @@ class AppleCard(QFrame):
 
 
 class SwitchSettingRow(QWidget):
-    """Minimalist setting row with title, caption, sleek SwitchButton, and optional banner."""
+    """Compact Control Center toggle row with crisp title, muted caption, and SwitchButton."""
 
     toggled = Signal(bool)
 
@@ -235,22 +292,16 @@ class SwitchSettingRow(QWidget):
         title: str = "",
         description: str = "",
         checked: bool = False,
-        banner_variant: str | None = None,
-        banner_icon: FluentIcon = FluentIcon.INFO,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 2, 0, 2)
-        outer.setSpacing(8)
-
-        top = QHBoxLayout()
+        top = QHBoxLayout(self)
         top.setContentsMargins(0, 0, 0, 0)
-        top.setSpacing(16)
+        top.setSpacing(10)
 
         text_col = QVBoxLayout()
         text_col.setContentsMargins(0, 0, 0, 0)
-        text_col.setSpacing(2)
+        text_col.setSpacing(1)
 
         self.title_label = QLabel(title, self)
         self.title_label.setObjectName("RowTitle")
@@ -270,19 +321,10 @@ class SwitchSettingRow(QWidget):
         self.switch.checkedChanged.connect(self.toggled.emit)
         top.addWidget(self.switch, 0, Qt.AlignVCenter)
 
-        outer.addLayout(top)
-
-        self.banner: InlineBanner | None = None
-        if banner_variant is not None:
-            self.banner = InlineBanner("", variant=banner_variant, icon=banner_icon, parent=self)
-            self.banner.setVisible(False)
-            outer.addWidget(self.banner)
-
-    def set_texts(self, title: str, description: str, banner_text: str | None = None) -> None:
+    def set_texts(self, title: str, description: str) -> None:
         self.title_label.setText(title)
         self.desc_label.setText(description)
-        if self.banner is not None and banner_text is not None:
-            self.banner.set_content(banner_text)
+        self.desc_label.setVisible(bool(description))
 
     def is_checked(self) -> bool:
         return self.switch.isChecked()
@@ -294,13 +336,9 @@ class SwitchSettingRow(QWidget):
         if block_signals:
             self.switch.blockSignals(False)
 
-    def set_banner_visible(self, visible: bool) -> None:
-        if self.banner is not None:
-            self.banner.setVisible(visible)
-
 
 class ChoiceChipGroup(QWidget):
-    """Mutually-exclusive row of sleek pill or card chips."""
+    """Mutually-exclusive horizontal row of sleek glass pills or option cards."""
 
     selection_changed = Signal(str)
 
@@ -309,6 +347,7 @@ class ChoiceChipGroup(QWidget):
         chip_style: str = "pill",
         allow_none: bool = False,
         equal_stretch: bool = False,
+        spacing: int = 6,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -323,14 +362,15 @@ class ChoiceChipGroup(QWidget):
 
         self._layout = QHBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
-        self._layout.setSpacing(8)
+        self._layout.setSpacing(spacing)
         if not equal_stretch:
             self._layout.addStretch(1)
 
-    def add_option(self, key: str, text: str, min_height: int = 34) -> QPushButton:
+    def add_option(self, key: str, text: str, min_height: int = 30) -> QPushButton:
         btn = QPushButton(text, self)
         btn.setCheckable(True)
         btn.setCursor(Qt.PointingHandCursor)
+        btn.setFocusPolicy(Qt.NoFocus)
         btn.setMinimumHeight(min_height)
         btn.setProperty("chipStyle", self._chip_style)
         if self._equal_stretch:
@@ -341,7 +381,6 @@ class ChoiceChipGroup(QWidget):
         if self._equal_stretch:
             self._layout.addWidget(btn, 1)
         else:
-            # Insert before trailing stretch
             self._layout.insertWidget(self._layout.count() - 1, btn)
 
         btn.clicked.connect(lambda _checked=False, k=key: self._on_button_clicked(k))
@@ -372,9 +411,12 @@ class ChoiceChipGroup(QWidget):
         if btn is not None:
             btn.setText(text)
 
+    def button(self, key: str) -> QPushButton | None:
+        return self._buttons.get(key)
+
 
 class MetricTile(QFrame):
-    """Compact metric readout card for Monitor & Logs overview."""
+    """Compact glass metric tile for Monitor & Logs header strip."""
 
     def __init__(
         self,
@@ -388,8 +430,8 @@ class MetricTile(QFrame):
         self.setAttribute(Qt.WA_StyledBackground, True)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 14, 16, 14)
-        layout.setSpacing(4)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setSpacing(2)
 
         self.title_label = QLabel(title, self)
         self.title_label.setObjectName("RowDesc")
@@ -413,6 +455,107 @@ class MetricTile(QFrame):
             self.caption_label.setText(caption)
 
 
+class StepProgressBar(QWidget):
+    """Crisp horizontal 3-step progress indicator (circular badges + connector lines)."""
+
+    def __init__(self, labels: list[str] | None = None, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._labels: list[str] = list(labels or ["Step 1", "Step 2", "Step 3"])
+        self._current_step: int = 0  # 0 = idle, 1..N = active step
+        self._all_done: bool = False
+        self.setFixedHeight(46)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def set_labels(self, labels: list[str]) -> None:
+        self._labels = list(labels)
+        self.update()
+
+    def set_progress(self, current_step: int = 0, all_done: bool = False) -> None:
+        self._current_step = current_step
+        self._all_done = all_done
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        p = current_palette()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+
+        n = max(1, len(self._labels))
+        w = float(self.width())
+        margin_x = 34.0
+        span = max(1.0, w - margin_x * 2.0)
+        xs = [margin_x + (span * i / max(1, n - 1)) for i in range(n)]
+        cy = 13.0
+        radius = 10.5
+
+        # 1. Draw horizontal connector lines between step badges
+        for i in range(n - 1):
+            step_num = i + 1
+            done_line = self._all_done or (self._current_step > step_num)
+            line_color = QColor(p.emerald if done_line else p.divider)
+            if not done_line:
+                line_color = QColor(p.text_tertiary)
+                line_color.setAlpha(75)
+            painter.setPen(QPen(line_color, 1.8))
+            painter.drawLine(int(xs[i] + radius + 5), int(cy), int(xs[i + 1] - radius - 5), int(cy))
+
+        # 2. Draw circular badges and captions
+        num_font = QFont("Segoe UI Variable Text", 8)
+        num_font.setPixelSize(11)
+        num_font.setBold(True)
+
+        lbl_font = QFont("Segoe UI Variable Text", 8)
+        lbl_font.setPixelSize(11)
+
+        for idx, text in enumerate(self._labels):
+            step_num = idx + 1
+            cx = xs[idx]
+            is_done = self._all_done or (self._current_step > step_num)
+            is_active = (not self._all_done) and (self._current_step == step_num)
+
+            circle_rect = QRectF(cx - radius, cy - radius, radius * 2.0, radius * 2.0)
+            if is_done:
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(QColor(p.emerald))
+                painter.drawEllipse(circle_rect)
+                painter.setPen(QColor("#FFFFFF"))
+                badge_text = "✓"
+            elif is_active:
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(QColor(p.accent))
+                painter.drawEllipse(circle_rect)
+                painter.setPen(QColor("#FFFFFF"))
+                badge_text = str(step_num)
+            else:
+                border_col = QColor(p.text_tertiary)
+                border_col.setAlpha(135)
+                fill_col = QColor(255, 255, 255, 14) if p.is_dark else QColor(15, 23, 42, 10)
+                painter.setPen(QPen(border_col, 1.2))
+                painter.setBrush(fill_col)
+                painter.drawEllipse(circle_rect)
+                painter.setPen(QColor(p.text_secondary))
+                badge_text = str(step_num)
+
+            painter.setFont(num_font)
+            painter.drawText(circle_rect, Qt.AlignCenter, badge_text)
+
+            # Label underneath badge
+            draw_lbl_font = QFont(lbl_font)
+            if is_active or is_done:
+                draw_lbl_font.setBold(True)
+            painter.setFont(draw_lbl_font)
+            if is_done:
+                painter.setPen(QColor(p.emerald))
+            elif is_active:
+                painter.setPen(QColor(p.accent))
+            else:
+                painter.setPen(QColor(p.text_secondary))
+
+            tw = max(72.0, float(QFontMetrics(draw_lbl_font).horizontalAdvance(text)) + 10.0)
+            tx = max(0.0, min(w - tw, cx - tw / 2.0))
+            painter.drawText(QRectF(tx, 27.0, tw, 18.0), Qt.AlignCenter, text)
+
+
 class SliderScaleBar(QWidget):
     """Pixel-accurate clickable scale bar aligned to a qfluentwidgets Slider groove."""
 
@@ -433,7 +576,7 @@ class SliderScaleBar(QWidget):
         self._hovered_tick: int | None = None
         self._hit_rects: list[tuple[int, QRectF]] = []
 
-        self.setFixedHeight(24)
+        self.setFixedHeight(20)
         self.setMouseTracking(True)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
 
@@ -457,27 +600,24 @@ class SliderScaleBar(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
 
-        font = QFont("Segoe UI Variable Text", 9)
-        font.setPixelSize(12)
-
+        font = QFont("Segoe UI Variable Text", 8)
+        font.setPixelSize(11)
         w = float(self.width())
         self._hit_rects.clear()
 
         tick_line_color = QColor(p.text_tertiary)
-        tick_line_color.setAlpha(130)
+        tick_line_color.setAlpha(120)
 
         for val in self._ticks:
             cx = self._tick_center_x(val)
-            label = f"{val} {self._unit}" if self._unit else str(val)
+            label = f"{val}{self._unit}" if self._unit else str(val)
 
             is_exact = self._current_value == val
             is_hover = self._hovered_tick == val
 
-            # Subtle 4px vertical hairline tick at the exact thumb center x
-            painter.setPen(QPen(QColor(p.accent) if (is_exact or is_hover) else tick_line_color, 1.2))
-            painter.drawLine(int(round(cx)), 0, int(round(cx)), 4)
+            painter.setPen(QPen(QColor(p.accent) if (is_exact or is_hover) else tick_line_color, 1.1))
+            painter.drawLine(int(round(cx)), 0, int(round(cx)), 3)
 
-            # Measure with the exact font used to draw so bold text is never clipped
             draw_font = QFont(font)
             if is_exact:
                 draw_font.setBold(True)
@@ -487,9 +627,9 @@ class SliderScaleBar(QWidget):
             tw = float(QFontMetrics(draw_font).horizontalAdvance(label)) + 4.0
             tx = max(0.0, min(w - tw, cx - tw / 2.0))
 
-            text_rect = QRectF(tx, 6.0, tw, 18.0)
+            text_rect = QRectF(tx, 4.0, tw, 16.0)
             painter.drawText(text_rect, Qt.AlignCenter, label)
-            self._hit_rects.append((val, text_rect.adjusted(-6.0, -6.0, 6.0, 2.0)))
+            self._hit_rects.append((val, text_rect.adjusted(-6.0, -4.0, 6.0, 2.0)))
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         pos = event.position()

@@ -5,19 +5,20 @@ from __future__ import annotations
 from typing import Any
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
-    # App & Navigation
-    "app_title": {"zh": "Scrcpy Ultra Launcher", "en": "Scrcpy Ultra Launcher"},
+    # App & Top Capsule Navigation
+    "app_title": {"zh": "Scrcpy Ultra", "en": "Scrcpy Ultra"},
     "app_subtitle": {
         "zh": "现代化高清低延迟 Android 投屏控制中心",
         "en": "Modern High-DPI Android Mirroring Studio",
     },
-    "nav_home": {"zh": "投屏配置", "en": "Home"},
-    "nav_wireless": {"zh": "无线连接", "en": "Wireless"},
-    "nav_monitor": {"zh": "监控与日志", "en": "Monitor & Logs"},
-    "nav_settings": {"zh": "偏好设置", "en": "Settings"},
+    "nav_home": {"zh": "投屏", "en": "Mirror"},
+    "nav_wireless": {"zh": "无线", "en": "Wireless"},
+    "nav_monitor": {"zh": "日志", "en": "Logs"},
+    "nav_settings": {"zh": "设置", "en": "Settings"},
     "nav_guide": {"zh": "使用向导", "en": "Quick Guide"},
     # Common actions
     "btn_refresh": {"zh": "刷新设备", "en": "Refresh"},
+    "btn_reset_adb": {"zh": "重置 ADB", "en": "Reset ADB"},
     "btn_wireless": {"zh": "无线连接", "en": "Wireless"},
     "btn_connect": {"zh": "连接", "en": "Connect"},
     "btn_reconnect": {"zh": "重连", "en": "Reconnect"},
@@ -60,12 +61,21 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "zh": "检测到 {count} 台设备处于离线状态，请点亮并解锁手机屏幕或重新插拔数据线。",
         "en": "{count} device(s) offline. Wake & unlock your phone or reconnect the USB cable.",
     },
+    "device_usb_no_adb_banner": {
+        "zh": "检测到 Windows 已连接 USB 设备（{names}），但未发现 ADB 调试通道。长时间仅充电/息屏后手机可能已回退为「仅充电」模式：请点亮解锁设备，下拉通知栏将 USB 切回「文件传输 (MTP)」，或重新插拔数据线。",
+        "en": "Windows detects USB device ({names}), but no ADB interface is exposed. After idle charging, Android may revert to Charging-Only: unlock your device, switch USB mode to 'File Transfer (MTP)', or replug.",
+    },
+    "device_usb_adb_hung_banner": {
+        "zh": "检测到 Windows 已挂载 ADB USB 接口（{names}）但未响应（常见于 Windows「USB 选择性暂停」休眠或设备息屏休眠）。请点亮解锁设备后点击「重置 ADB」，或重新插拔一次；建议在 Windows 电源设置中禁用「USB 选择性暂停」。",
+        "en": "Windows sees an ADB USB interface ({names}) that isn't responding (often due to Windows USB Selective Suspend or device sleep). Wake & unlock the device and click 'Reset ADB', or replug.",
+    },
+    "device_usb_generic_name": {"zh": "Android USB 设备", "en": "Android USB Device"},
     # Home Page - Presets
-    "preset_card_title": {"zh": "快捷场景预设", "en": "Quick Scene Presets"},
-    "preset_smart": {"zh": "智能推荐", "en": "Smart Auto"},
+    "preset_card_title": {"zh": "快捷场景", "en": "Quick Presets"},
+    "preset_smart": {"zh": "智能推荐", "en": "Smart"},
     "preset_ultra": {"zh": "极致画质", "en": "Ultra H.265"},
     "preset_gaming": {"zh": "高刷游戏", "en": "High-FPS"},
-    "preset_low_latency": {"zh": "低延迟流畅", "en": "Low Latency"},
+    "preset_low_latency": {"zh": "低延迟", "en": "Low Latency"},
     "preset_custom_badge": {"zh": "自定义参数", "en": "Custom"},
     "auto_config_badge": {
         "zh": "已根据 [{model} · {ram}GB RAM] 智能优化",
@@ -97,43 +107,57 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "zh": "常规推荐 10–25 Mbps，极致画质 H.265 推荐 60–80 Mbps",
         "en": "10–25 Mbps for everyday use; 60–80 Mbps for near-lossless H.265",
     },
-    "lbl_position": {"zh": "投屏窗口位置", "en": "Window Position"},
-    "pos_center": {"zh": "屏幕居中", "en": "Center"},
-    "pos_top_left": {"zh": "左上角", "en": "Top-Left"},
-    "pos_top_right": {"zh": "右上角", "en": "Top-Right"},
+    "lbl_position": {"zh": "窗口位置", "en": "Position"},
+    "pos_center": {"zh": "居中", "en": "Center"},
+    "pos_top_left": {"zh": "左上", "en": "Top-L"},
+    "pos_top_right": {"zh": "右上", "en": "Top-R"},
     # Home Page - Behavior & Window Card
-    "behavior_card_title": {"zh": "投屏行为与窗口辅助", "en": "Behavior & Window Assist"},
-    "sw_borderless": {"zh": "无边框模式", "en": "Borderless Window"},
+    "behavior_card_title": {"zh": "核心控制", "en": "Core Controls"},
+    "sw_borderless": {"zh": "无边框模式", "en": "Borderless Mode"},
     "sw_borderless_desc": {
-        "zh": "隐藏 Windows 标题栏与边框，沉浸式展示手机画面",
-        "en": "Hide native window title bar and frame for a clean floating screen",
+        "zh": "隐藏边框，Alt + 左键自由拖动",
+        "en": "Hide frame · Alt + drag window",
     },
     "borderless_tip": {
         "zh": "按住 Alt + 鼠标左键 可自由拖动无边框投屏窗口（快捷键已设为左 Ctrl，互不冲突）。",
         "en": "Hold Alt + Left-click to drag the borderless mirror window (shortcuts use Left Ctrl).",
     },
-    "sw_screen_off": {"zh": "启动即熄屏", "en": "Turn Screen Off on Start"},
+    "sw_rounded_corners": {"zh": "G2 窗口圆角", "en": "G2 Rounded Corners"},
+    "sw_rounded_corners_desc": {
+        "zh": "Apple 连续曲率圆角，全屏自动还原",
+        "en": "Apple G2 continuous corners; auto-squares fullscreen",
+    },
+    "lbl_corner_radius": {"zh": "圆角半径", "en": "Radius"},
+    "lbl_corner_style": {"zh": "圆角模式", "en": "Style"},
+    "corner_style_custom": {"zh": "自定义", "en": "Custom"},
+    "corner_style_native": {"zh": "Win11 原生", "en": "Win11 Native"},
+    "sw_smooth_bezel": {"zh": "抗锯齿超窄微边", "en": "Ultra-Slim AA Edge"},
+    "sw_smooth_bezel_desc": {
+        "zh": "~2px 无光晕微边，消除锯齿",
+        "en": "~2px halo-free AA edge",
+    },
+    "sw_screen_off": {"zh": "启动即熄屏", "en": "Turn Screen Off"},
     "sw_screen_off_desc": {
-        "zh": "开始投屏后立即关闭手机物理屏幕，省电防烧屏",
-        "en": "Immediately turn off the physical phone display while mirroring",
+        "zh": "省电防烧屏 · 锁屏建议 LCtrl+O",
+        "en": "Save OLED · unlock via LCtrl+O",
     },
     "screen_off_warning": {
         "zh": "若手机设有锁屏密码，启动即熄屏可能导致无法显示解锁画面。建议关闭此项，连接后按 LCtrl + O 手动熄屏。",
         "en": "If your phone has a lock screen password, the unlock UI may not appear. Consider keeping this off and pressing LCtrl + O once connected.",
     },
-    "sw_stay_awake": {"zh": "保持常亮（防休眠断开）", "en": "Stay Awake (Prevent Sleep)"},
+    "sw_stay_awake": {"zh": "保持常亮", "en": "Stay Awake"},
     "sw_stay_awake_desc": {
-        "zh": "连接期间阻止系统休眠断流，OPPO / ColorOS / vivo 强烈建议开启",
-        "en": "Keep device awake while mirroring to prevent sleep disconnects",
+        "zh": "防休眠断流，推荐保持开启",
+        "en": "Prevent sleep disconnects",
     },
-    "sw_altsnap": {"zh": "AltSnap 窗口拖拽辅助", "en": "AltSnap Window Drag Assist"},
+    "sw_altsnap": {"zh": "AltSnap 拖拽辅助", "en": "AltSnap Drag Assist"},
     "sw_altsnap_desc": {
-        "zh": "静默启动 tools/AltSnap.exe，为无边框窗口提供 Alt + 左键自由拖拽",
-        "en": "Silently run tools/AltSnap.exe for smooth Alt + Left-click window dragging",
+        "zh": "静默联动无边框自由拖拽",
+        "en": "Silent Alt + drag helper",
     },
     "sw_altsnap_missing": {
-        "zh": "未检测到 tools/AltSnap.exe，已自动静默降级（不影响正常投屏）",
-        "en": "tools/AltSnap.exe not found — gracefully degraded without affecting mirroring",
+        "zh": "未检测到 tools/AltSnap.exe（已静默降级）",
+        "en": "tools/AltSnap.exe missing (gracefully degraded)",
     },
     "sw_show_log": {"zh": "投屏时切换至实时监控", "en": "Switch to Live Monitor on Start"},
     "sw_show_log_desc": {
@@ -157,8 +181,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "status_ready_badge": {"zh": "准备就绪", "en": "Ready to Stream"},
     "status_no_device_badge": {"zh": "等待设备接入", "en": "Waiting for Device"},
     "shortcut_hint_short": {
-        "zh": "快捷键：LCtrl+F 全屏 · LCtrl+O 熄屏 · LCtrl+H 返回桌面",
-        "en": "Shortcuts: LCtrl+F Fullscreen · LCtrl+O Screen Off · LCtrl+H Home",
+        "zh": "LCtrl+F 全屏 · LCtrl+O 熄屏 · LCtrl+H 桌面",
+        "en": "LCtrl+F Fullscreen · LCtrl+O Screen Off · LCtrl+H Home",
     },
     # Wireless Page
     "wireless_title": {"zh": "无线连接", "en": "Wireless Connection"},
@@ -167,9 +191,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Enable TCP/IP 5555 from USB in one click, or connect directly via IP:Port",
     },
     "wizard_card_title": {"zh": "一键无线投屏向导", "en": "One-Click Wireless Wizard"},
-    "wizard_step_1": {"zh": "1. USB 识别手机 IP", "en": "1. Detect Phone IP"},
-    "wizard_step_2": {"zh": "2. 开启 TCP/IP 5555", "en": "2. Enable TCP/IP 5555"},
-    "wizard_step_3": {"zh": "3. 连接完成可拔线", "en": "3. Connected & Unplug"},
+    "wizard_step_1": {"zh": "识别 IP", "en": "Detect IP"},
+    "wizard_step_2": {"zh": "开启 5555", "en": "TCP/IP 5555"},
+    "wizard_step_3": {"zh": "连接拔线", "en": "Connect"},
     "wizard_usb_found": {
         "zh": "已检测到 USB 设备：{device}，确保手机与电脑在同一 Wi-Fi 后即可一键开启。",
         "en": "USB device ready: {device}. Ensure phone and PC share the same Wi-Fi network.",
@@ -239,15 +263,25 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "zh": "自定义外观主题、语言偏好，并查看核心引擎与硬件环境状态",
         "en": "Customize appearance, language, and inspect read-only engine & hardware status",
     },
-    "appearance_card_title": {"zh": "外观与语言", "en": "Appearance & Language"},
-    "lbl_theme_mode": {"zh": "主题外观", "en": "App Theme"},
+    "appearance_card_title": {"zh": "外观与材质", "en": "Appearance & Material"},
+    "lbl_theme_mode": {"zh": "主题外观", "en": "Theme"},
     "lbl_theme_desc": {
-        "zh": "支持浅色、深色或自动跟随 Windows 系统主题，实时无重启切换",
-        "en": "Switch instantly between Light, Dark, or Follow System without restarting",
+        "zh": "浅色、深色或跟随系统，实时切换",
+        "en": "Light, Dark, or Follow System instantly",
     },
     "theme_light": {"zh": "浅色", "en": "Light"},
     "theme_dark": {"zh": "深色", "en": "Dark"},
     "theme_auto": {"zh": "跟随系统", "en": "System"},
+    "lbl_window_material": {"zh": "窗口材质", "en": "Window Material"},
+    "lbl_window_material_desc": {
+        "zh": "通透毛玻璃（推荐）、柔和磨砂或极简纯色",
+        "en": "Frosted glass, soft frost / Mica, or solid flat",
+    },
+    "material_acrylic": {"zh": "通透毛玻璃", "en": "Frosted Glass"},
+    "material_mica": {"zh": "柔和磨砂", "en": "Soft Frost"},
+    "material_mica_win11": {"zh": "云母 Mica", "en": "Mica"},
+    "material_solid": {"zh": "极简纯色", "en": "Solid"},
+    "runtime_card_title": {"zh": "运行与监控行为", "en": "Runtime & Monitoring"},
     "lbl_language": {"zh": "界面语言", "en": "Interface Language"},
     "lbl_language_desc": {
         "zh": "所有页面、提示与设备标签实时切换",
@@ -287,10 +321,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "tutorial_window_title": {"zh": "Scrcpy Ultra 使用向导", "en": "Scrcpy Ultra Quick Guide"},
     "tutorial_header": {"zh": "欢迎使用 Scrcpy Ultra", "en": "Welcome to Scrcpy Ultra"},
     "tutorial_dont_show": {"zh": "下次启动不再自动显示", "en": "Don't show automatically on startup"},
+    "tutorial_skip": {"zh": "跳过", "en": "Skip"},
     "tutorial_prev": {"zh": "上一页", "en": "Previous"},
     "tutorial_next": {"zh": "下一页", "en": "Next"},
     "tutorial_finish": {"zh": "开始使用", "en": "Get Started"},
-    "tutorial_page_indicator": {"zh": "第 {current} / {total} 页", "en": "Page {current} of {total}"},
+    "tutorial_page_indicator": {"zh": "{current} / {total}", "en": "{current} / {total}"},
     # Runtime Logs & Notifications
     "log_hotplug_started": {"zh": "[INFO] 设备热插拔监听已启动", "en": "[INFO] Device hotplug monitor started"},
     "log_hotplug_triggered": {
@@ -298,6 +333,18 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "[INFO] Device state change detected, refreshing...",
     },
     "log_refreshing": {"zh": "[INFO] 正在刷新设备列表...", "en": "[INFO] Refreshing device list..."},
+    "log_resetting_adb": {
+        "zh": "[INFO] 正在深度重置 ADB 服务（kill-server / start-server）并重新枚举 USB...",
+        "en": "[INFO] Resetting ADB daemon (kill-server / start-server) and rescanning USB...",
+    },
+    "log_adb_recovered": {
+        "zh": "[INFO] 已通过自动唤醒/重置 ADB 成功恢复设备连接！",
+        "en": "[INFO] Device connection recovered automatically after ADB reset!",
+    },
+    "toast_adb_recovered": {
+        "zh": "已自动重置 ADB 并恢复设备连接",
+        "en": "ADB reset succeeded — device reconnected",
+    },
     "log_found_devices": {"zh": "[INFO] 检测到 {count} 台就绪设备", "en": "[INFO] Found {count} ready device(s)"},
     "log_no_device": {"zh": "[WARN] 未检测到可用设备", "en": "[WARN] No ready devices found"},
     "log_device_offline": {
@@ -395,6 +442,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "[ERROR] Official scrcpy core executable not found: {path}",
     },
     "log_scrcpy_launched": {"zh": "[INFO] Scrcpy 投屏已启动！", "en": "[INFO] Scrcpy mirroring started!"},
+    "log_rounder_attached": {
+        "zh": "[INFO] 已为投屏窗口启用圆角（半径 {radius}px，抗锯齿微边框: {bezel}）",
+        "en": "[INFO] Rounded corners applied to mirror window (radius {radius}px, slim bezel: {bezel})",
+    },
+    "log_rounder_attached_native": {
+        "zh": "[INFO] 已为投屏窗口启用 Win11 原生抗锯齿圆角",
+        "en": "[INFO] Win11 native anti-aliased rounded corners applied to mirror window",
+    },
     "log_scrcpy_stopping": {
         "zh": "[INFO] 正在停止当前投屏会话...",
         "en": "[INFO] Stopping active mirroring session...",

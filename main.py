@@ -54,8 +54,40 @@ def _install_exception_hook() -> None:
     sys.excepthook = _handle_exception
 
 
+def _install_optional_blur_shim() -> None:
+    """Allow slim PyInstaller builds to exclude unused ~45MB scipy/numpy/PIL image-blur stack.
+
+    In .venv development mode scipy/numpy/PIL/colorthief are present so this is a no-op.
+    In packaged builds, real Windows DWM Acrylic/Mica is handled via qframelesswindow Win32 APIs
+    and qfluentwidgets.common.image_utils (CPU gaussian blur) is never invoked.
+    """
+    import importlib.util
+
+    def _has_module(name: str) -> bool:
+        try:
+            return importlib.util.find_spec(name) is not None
+        except Exception:
+            return False
+
+    if all(_has_module(m) for m in ("scipy", "numpy", "PIL", "colorthief")):
+        return
+
+    import types
+
+    stub = types.ModuleType("qfluentwidgets.common.image_utils")
+    stub.gaussianBlur = lambda image, *args, **kwargs: image
+
+    class DominantColor:
+        @classmethod
+        def getDominantColor(cls, _path):  # noqa: N802
+            return (0, 122, 255)
+
+    stub.DominantColor = DominantColor
+    sys.modules["qfluentwidgets.common.image_utils"] = stub
+
+
 def main() -> int:
-    """Initialize Qt runtime and launch the FluentWindow main interface."""
+    """Initialize Qt runtime and launch the Bento Control Center interface."""
     _configure_windows_app_id()
 
     # Crisp vector rendering across 100% / 125% / 150% / 175% / 200% Windows DPI scales
@@ -73,6 +105,7 @@ def main() -> int:
     app.setFont(font)
 
     _install_exception_hook()
+    _install_optional_blur_shim()
 
     from ui.main_window import MainWindow
 

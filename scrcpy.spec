@@ -60,10 +60,28 @@ EXCLUDED_MODULES = [
     'PySide6.QtNetworkAuth',
     'PySide6.QtHttpServer',
     'PySide6.QtConcurrent',
-    # Unused dev/test libraries
+    # Unused heavy scientific / CPU-blur / dev packages (real DWM Acrylic uses Win32 APIs)
+    'scipy',
+    'numpy',
+    'pandas',
     'matplotlib',
+    'PIL',
+    'Pillow',
+    'colorthief',
     'pytest',
 ]
+
+# Unused heavy native DLLs pulled transitively by Qt6 plugins
+EXCLUDED_BINARY_PATTERNS = (
+    'opengl32sw.dll',
+    'qt6quick',
+    'qt6qml',
+    'qt6pdf',
+    'qpdf.dll',
+    'qt6virtualkeyboard',
+    'qt6multimedia',
+    'qt6webengine',
+)
 
 a = Analysis(
     ['main.py'],
@@ -87,6 +105,12 @@ a = Analysis(
     noarchive=False,
     optimize=0,
 )
+
+# Filter out heavy unused transitive Qt6/Mesa binaries while keeping QtCore/Gui/Widgets/Svg/Xml intact
+a.binaries = [
+    entry for entry in a.binaries
+    if not any(pat in entry[0].lower() for pat in EXCLUDED_BINARY_PATTERNS)
+]
 
 pyz = PYZ(a.pure)
 

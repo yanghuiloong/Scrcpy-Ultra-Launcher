@@ -1,4 +1,4 @@
-"""Monitor & Logs page: live session telemetry, colored monospace console, copy/clear/stop."""
+"""Monitor & Logs page: compact glass telemetry strip + frosted monospace console."""
 
 from __future__ import annotations
 
@@ -9,21 +9,20 @@ from PySide6.QtGui import QColor, QGuiApplication, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QPlainTextEdit,
-    QPushButton,
     QVBoxLayout,
     QWidget,
 )
-from qfluentwidgets import CheckBox, FluentIcon, PrimaryPushButton, PushButton
+from qfluentwidgets import CheckBox, FluentIcon, PushButton
 
 from core.i18n import I18n
-from ui.components.cards import AppleCard, MetricTile, PageHeader
+from ui.components.cards import AppleCard, ApplePrimaryButton, MetricTile
 from ui.styles.theme_qss import current_palette
 
 MAX_LOG_BUFFER = 2500
 
 
 class MonitorPage(QWidget):
-    """Real-time mirroring telemetry and color-coded console log viewer."""
+    """Compact live mirroring telemetry and frosted color-coded log terminal."""
 
     back_to_home_requested = Signal()
     start_mirror_requested = Signal()
@@ -54,58 +53,59 @@ class MonitorPage(QWidget):
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
-        root.setContentsMargins(28, 24, 28, 24)
-        root.setSpacing(16)
+        root.setContentsMargins(16, 12, 16, 14)
+        root.setSpacing(10)
 
-        # Page header with quick return & Start/Stop button
-        self._header = PageHeader("", "", self)
-        self._back_btn = PushButton(FluentIcon.HOME, "", self)
-        self._back_btn.setFixedHeight(34)
-        self._back_btn.clicked.connect(self.back_to_home_requested.emit)
-        self._header.action_layout.addWidget(self._back_btn)
-
-        self._start_btn = PrimaryPushButton(FluentIcon.PLAY, "", self)
-        self._start_btn.setFixedHeight(34)
-        self._start_btn.clicked.connect(self.start_mirror_requested.emit)
-        self._header.action_layout.addWidget(self._start_btn)
-
-        self._stop_btn = QPushButton("", self)
-        self._stop_btn.setObjectName("DangerButton")
-        self._stop_btn.setCursor(Qt.PointingHandCursor)
-        self._stop_btn.setFixedHeight(34)
-        self._stop_btn.setVisible(False)
-        self._stop_btn.clicked.connect(self.stop_mirror_requested.emit)
-        self._header.action_layout.addWidget(self._stop_btn)
-        root.addWidget(self._header)
-
-        # Compact status overview metrics row
-        metrics_row = QHBoxLayout()
-        metrics_row.setSpacing(12)
+        # Top row: 3 glass metric tiles + compact right action buttons
+        top_row = QHBoxLayout()
+        top_row.setSpacing(10)
 
         self._status_tile = MetricTile("", "--", "", self)
         self._fps_tile = MetricTile("", "--", "", self)
         self._profile_tile = MetricTile("", "--", "", self)
-        self._profile_tile.value_label.setStyleSheet("font-size: 14px; font-weight: 600;")
+        self._profile_tile.value_label.setStyleSheet("font-size: 13px; font-weight: 600;")
 
-        metrics_row.addWidget(self._status_tile, 1)
-        metrics_row.addWidget(self._fps_tile, 1)
-        metrics_row.addWidget(self._profile_tile, 2)
-        root.addLayout(metrics_row)
+        top_row.addWidget(self._status_tile, 2)
+        top_row.addWidget(self._fps_tile, 2)
+        top_row.addWidget(self._profile_tile, 3)
 
-        # Console card (fills remaining vertical space)
-        self._console_card = AppleCard("", FluentIcon.COMMAND_PROMPT, self)
+        actions_col = QVBoxLayout()
+        actions_col.setContentsMargins(0, 0, 0, 0)
+        actions_col.setSpacing(6)
+
+        self._back_btn = PushButton(FluentIcon.HOME, "", self)
+        self._back_btn.setFixedSize(124, 32)
+        self._back_btn.clicked.connect(self.back_to_home_requested.emit)
+        actions_col.addWidget(self._back_btn)
+
+        self._start_btn = ApplePrimaryButton(FluentIcon.PLAY_SOLID, "", danger=False, parent=self)
+        self._start_btn.setFixedSize(124, 32)
+        self._start_btn.clicked.connect(self.start_mirror_requested.emit)
+        actions_col.addWidget(self._start_btn)
+
+        self._stop_btn = ApplePrimaryButton(None, "", danger=True, stop_icon=True, parent=self)
+        self._stop_btn.setFixedSize(124, 32)
+        self._stop_btn.setVisible(False)
+        self._stop_btn.clicked.connect(self.stop_mirror_requested.emit)
+        actions_col.addWidget(self._stop_btn)
+
+        top_row.addLayout(actions_col)
+        root.addLayout(top_row)
+
+        # Frosted monospace console card
+        self._console_card = AppleCard("", FluentIcon.COMMAND_PROMPT, compact=True, parent=self)
 
         self._auto_scroll_cb = CheckBox("", self._console_card)
         self._auto_scroll_cb.setChecked(True)
         self._console_card.header_layout.addWidget(self._auto_scroll_cb)
 
         self._copy_btn = PushButton(FluentIcon.COPY, "", self._console_card)
-        self._copy_btn.setFixedHeight(30)
+        self._copy_btn.setFixedHeight(28)
         self._copy_btn.clicked.connect(self._on_copy_logs)
         self._console_card.header_layout.addWidget(self._copy_btn)
 
         self._clear_btn = PushButton(FluentIcon.DELETE, "", self._console_card)
-        self._clear_btn.setFixedHeight(30)
+        self._clear_btn.setFixedHeight(28)
         self._clear_btn.clicked.connect(self._on_clear_logs)
         self._console_card.header_layout.addWidget(self._clear_btn)
 
@@ -120,7 +120,6 @@ class MonitorPage(QWidget):
 
     # ------------------------------------------------------------ Public API
     def append_log(self, text: str) -> None:
-        """Append one or multiple log lines with semantic level coloring."""
         for line in text.splitlines():
             self._log_buffer.append(line)
             if len(self._log_buffer) > MAX_LOG_BUFFER:
@@ -132,7 +131,6 @@ class MonitorPage(QWidget):
             sb.setValue(sb.maximum())
 
     def recolor_logs(self) -> None:
-        """Re-render buffered logs when switching Light <-> Dark theme."""
         saved_scroll = self._console.verticalScrollBar().value()
         at_bottom = saved_scroll >= self._console.verticalScrollBar().maximum() - 4
 
@@ -182,10 +180,9 @@ class MonitorPage(QWidget):
 
     def retranslate_ui(self) -> None:
         t = self._i18n.t
-        self._header.set_texts(t("monitor_title"), t("monitor_subtitle"))
         self._back_btn.setText(t("btn_back_home"))
         self._start_btn.setText(t("btn_start_mirror"))
-        self._stop_btn.setText(f"■  {t('btn_stop_mirror')}")
+        self._stop_btn.setText(t("btn_stop_mirror"))
 
         self._console_card.set_title(t("log_console_title"))
         self._auto_scroll_cb.setText(t("log_auto_scroll"))
@@ -200,13 +197,12 @@ class MonitorPage(QWidget):
             elapsed = max(0, int(time.monotonic() - self._start_ts))
             h, rem = divmod(elapsed, 3600)
             m, s = divmod(rem, 60)
-            elapsed_str = f"{h:02d}:{m:02d}:{s:02d}"
-            self._status_tile.set_data(t("metric_status"), t("status_running"), elapsed_str)
+            self._status_tile.set_data(t("metric_status"), t("status_running"), f"{h:02d}:{m:02d}:{s:02d}")
         else:
             self._status_tile.set_data(t("metric_status"), t("status_idle"), self._active_device or "--")
 
         if self._last_fps is not None:
-            self._fps_tile.set_data(t("metric_fps"), f"{self._last_fps:.1f} fps", "Scrcpy --print-fps")
+            self._fps_tile.set_data(t("metric_fps"), f"{self._last_fps:.1f} fps", "--print-fps")
         elif self._is_running and self._print_fps_enabled:
             self._fps_tile.set_data(t("metric_fps"), "--", t("fps_waiting_hint"))
         else:

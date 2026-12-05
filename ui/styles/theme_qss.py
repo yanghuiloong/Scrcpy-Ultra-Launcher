@@ -1,8 +1,4 @@
-"""Apple minimalist card aesthetic × Windows 11 Fluent QSS theme system.
-
-Designed to look equally refined in Light and Dark themes AND on non-Mica
-environments (such as Windows 10) via layered surface tones and 1px hairline borders.
-"""
+"""Bento Control Center frosted-glass QSS theme system (Light & Dark, Acrylic/Mica/Solid)."""
 
 from __future__ import annotations
 
@@ -17,19 +13,28 @@ FONT_MONO = '"Cascadia Mono", "Consolas", "JetBrains Mono", monospace'
 
 @dataclass(frozen=True)
 class ThemePalette:
-    """Semantic color tokens for one theme polarity."""
+    """Semantic design tokens for frosted glass & solid fallback surfaces."""
 
     is_dark: bool
     accent: str
     accent_hover: str
-    canvas_bg: str
-    card_bg: str
+    accent_pressed: str
+    solid_canvas_bg: str
+    header_bg: str
+    header_border: str
+    footer_bg: str
+    footer_border: str
+    nav_track_bg: str
+    nav_track_border: str
+    nav_active_bg: str
+    nav_active_border: str
+    nav_active_text: str
+    card_bg_frosted: str
+    card_bg_solid: str
     card_border: str
     well_bg: str
     well_border: str
     divider: str
-    footer_bg: str
-    footer_border: str
     text_primary: str
     text_secondary: str
     text_tertiary: str
@@ -69,38 +74,47 @@ LIGHT_PALETTE = ThemePalette(
     is_dark=False,
     accent="#007AFF",
     accent_hover="#0066D6",
-    canvas_bg="#F3F4F6",
-    card_bg="#FFFFFF",
+    accent_pressed="#0055B3",
+    solid_canvas_bg="#F2F4F8",
+    header_bg="rgba(255, 255, 255, 0.28)",
+    header_border="rgba(15, 23, 42, 0.08)",
+    footer_bg="rgba(255, 255, 255, 0.36)",
+    footer_border="rgba(15, 23, 42, 0.08)",
+    nav_track_bg="rgba(15, 23, 42, 0.06)",
+    nav_track_border="rgba(15, 23, 42, 0.05)",
+    nav_active_bg="rgba(255, 255, 255, 0.94)",
+    nav_active_border="rgba(15, 23, 42, 0.08)",
+    nav_active_text="#0F172A",
+    card_bg_frosted="rgba(255, 255, 255, 0.62)",
+    card_bg_solid="#FFFFFF",
     card_border="rgba(15, 23, 42, 0.08)",
-    well_bg="#F8FAFC",
-    well_border="rgba(15, 23, 42, 0.065)",
+    well_bg="rgba(255, 255, 255, 0.52)",
+    well_border="rgba(15, 23, 42, 0.06)",
     divider="rgba(15, 23, 42, 0.065)",
-    footer_bg="#FFFFFF",
-    footer_border="rgba(15, 23, 42, 0.09)",
-    text_primary="#111827",
-    text_secondary="#525E70",
-    text_tertiary="#8A94A6",
-    chip_bg="#F1F5F9",
-    chip_hover="#E2E8F0",
-    chip_border="rgba(15, 23, 42, 0.06)",
+    text_primary="#0F172A",
+    text_secondary="#475569",
+    text_tertiary="#7C8798",
+    chip_bg="rgba(15, 23, 42, 0.045)",
+    chip_hover="rgba(15, 23, 42, 0.085)",
+    chip_border="rgba(15, 23, 42, 0.065)",
     chip_text="#334155",
-    chip_checked_bg="rgba(0, 122, 255, 0.11)",
-    chip_checked_border="rgba(0, 122, 255, 0.45)",
-    chip_checked_text="#0062CC",
-    banner_info_bg="rgba(0, 122, 255, 0.07)",
+    chip_checked_bg="rgba(0, 122, 255, 0.12)",
+    chip_checked_border="rgba(0, 122, 255, 0.50)",
+    chip_checked_text="#0060CC",
+    banner_info_bg="rgba(0, 122, 255, 0.08)",
     banner_info_border="rgba(0, 122, 255, 0.22)",
     banner_info_text="#075985",
-    banner_warn_bg="rgba(245, 158, 11, 0.10)",
+    banner_warn_bg="rgba(245, 158, 11, 0.11)",
     banner_warn_border="rgba(245, 158, 11, 0.30)",
     banner_warn_text="#92400E",
-    banner_ok_bg="rgba(16, 185, 129, 0.09)",
+    banner_ok_bg="rgba(16, 185, 129, 0.10)",
     banner_ok_border="rgba(16, 185, 129, 0.28)",
     banner_ok_text="#065F46",
-    danger="#DC2626",
-    danger_hover="#B91C1C",
+    danger="#E53935",
+    danger_hover="#C62828",
     emerald="#10B981",
     amber="#F59E0B",
-    console_bg="#F8FAFC",
+    console_bg="rgba(248, 250, 252, 0.80)",
     console_border="rgba(15, 23, 42, 0.08)",
     console_text="#1E293B",
     log_info="#0284C7",
@@ -115,44 +129,53 @@ LIGHT_PALETTE = ThemePalette(
 DARK_PALETTE = ThemePalette(
     is_dark=True,
     accent="#0A84FF",
-    accent_hover="#3898FF",
-    canvas_bg="#141519",
-    card_bg="#1D1F25",
-    card_border="rgba(255, 255, 255, 0.08)",
-    well_bg="#16181D",
-    well_border="rgba(255, 255, 255, 0.065)",
-    divider="rgba(255, 255, 255, 0.07)",
-    footer_bg="#191B21",
-    footer_border="rgba(255, 255, 255, 0.085)",
-    text_primary="#F3F4F6",
-    text_secondary="#9CA3AF",
-    text_tertiary="#6B7280",
-    chip_bg="#252830",
-    chip_hover="#2E323C",
-    chip_border="rgba(255, 255, 255, 0.075)",
-    chip_text="#D1D5DB",
-    chip_checked_bg="rgba(10, 132, 255, 0.20)",
-    chip_checked_border="rgba(10, 132, 255, 0.55)",
-    chip_checked_text="#60A5FA",
-    banner_info_bg="rgba(56, 189, 248, 0.10)",
+    accent_hover="#2D96FF",
+    accent_pressed="#006DE0",
+    solid_canvas_bg="#14161C",
+    header_bg="rgba(255, 255, 255, 0.03)",
+    header_border="rgba(255, 255, 255, 0.10)",
+    footer_bg="rgba(255, 255, 255, 0.04)",
+    footer_border="rgba(255, 255, 255, 0.10)",
+    nav_track_bg="rgba(0, 0, 0, 0.24)",
+    nav_track_border="rgba(255, 255, 255, 0.09)",
+    nav_active_bg="rgba(255, 255, 255, 0.15)",
+    nav_active_border="rgba(255, 255, 255, 0.16)",
+    nav_active_text="#FFFFFF",
+    card_bg_frosted="rgba(24, 28, 40, 0.52)",
+    card_bg_solid="#1E2028",
+    card_border="rgba(255, 255, 255, 0.11)",
+    well_bg="rgba(0, 0, 0, 0.20)",
+    well_border="rgba(255, 255, 255, 0.08)",
+    divider="rgba(255, 255, 255, 0.075)",
+    text_primary="#F5F7FA",
+    text_secondary="#A1AAB8",
+    text_tertiary="#737C8C",
+    chip_bg="rgba(255, 255, 255, 0.055)",
+    chip_hover="rgba(255, 255, 255, 0.095)",
+    chip_border="rgba(255, 255, 255, 0.085)",
+    chip_text="#D6DCE5",
+    chip_checked_bg="rgba(10, 132, 255, 0.22)",
+    chip_checked_border="rgba(10, 132, 255, 0.62)",
+    chip_checked_text="#79BCFF",
+    banner_info_bg="rgba(56, 189, 248, 0.11)",
     banner_info_border="rgba(56, 189, 248, 0.26)",
     banner_info_text="#7DD3FC",
-    banner_warn_bg="rgba(245, 158, 11, 0.12)",
+    banner_warn_bg="rgba(245, 158, 11, 0.13)",
     banner_warn_border="rgba(245, 158, 11, 0.30)",
     banner_warn_text="#FCD34D",
-    banner_ok_bg="rgba(16, 185, 129, 0.12)",
+    banner_ok_bg="rgba(16, 185, 129, 0.13)",
     banner_ok_border="rgba(16, 185, 129, 0.30)",
     banner_ok_text="#6EE7B7",
-    danger="#EF4444",
-    danger_hover="#DC2626",
+    danger="#FF453A",
+    danger_hover="#FF2A1E",
     emerald="#34D399",
     amber="#FBBF24",
-    console_bg="#0D0F14",
-    console_border="rgba(255, 255, 255, 0.08)",
+    console_bg="rgba(10, 12, 17, 0.72)",
+    console_border="rgba(255, 255, 255, 0.085)",
     console_text="#E2E8F0",
-    log_info="#38BDF8",
+    log_info="#67B7FF",
     log_warn="#FBBF24",
-    log_error="#F87171",
+    log_error="#FB7185",
     log_success="#34D399",
     log_adb="#A5B4FC",
     log_scrcpy="#CBD5E1",
@@ -161,44 +184,117 @@ DARK_PALETTE = ThemePalette(
 
 
 def current_palette(dark: bool | None = None) -> ThemePalette:
-    """Return the active ThemePalette."""
+    """Return the active semantic ThemePalette."""
     use_dark = isDarkTheme() if dark is None else dark
     return DARK_PALETTE if use_dark else LIGHT_PALETTE
 
 
-def build_app_qss(dark: bool | None = None) -> str:
-    """Generate the complete QSS stylesheet for custom surfaces, cards, pills, and typography."""
+def build_app_qss(
+    dark: bool | None = None,
+    frosted: bool = True,
+    material: str = "acrylic",
+) -> str:
+    """Generate complete Bento frosted-glass QSS for header, cards, pills, buttons, and dock.
+
+    MainRoot is ALWAYS transparent so MainWindow.paintEvent serves as the SINGLE authoritative
+    backdrop painter (both frosted translucent glazes and opaque alpha=255 solid mode).
+    """
     p = current_palette(dark)
+    canvas_bg = "transparent"
+    card_bg = p.card_bg_frosted if frosted else p.card_bg_solid
+    header_bg = p.header_bg if frosted else p.card_bg_solid
+    footer_bg = p.footer_bg if frosted else p.card_bg_solid
+
     return f"""
-    /* Base page canvas — guarantees refined Apple look even on Windows 10 non-Mica */
-    QWidget#PageRoot,
-    QWidget#ScrollContent {{
-        background-color: {p.canvas_bg};
+    /* Global zero dotted focus rectangle on interactive buttons */
+    QPushButton,
+    QToolButton,
+    QCheckBox {{
+        outline: none;
+    }}
+    QPushButton:focus,
+    QToolButton:focus {{
+        outline: none;
+    }}
+
+    /* Root transparent / frosted glaze / solid canvas */
+    QWidget#MainRoot {{
+        background-color: {canvas_bg};
         font-family: {FONT_SANS};
     }}
 
-    QScrollArea#PageScrollArea {{
-        background-color: {p.canvas_bg};
+    QWidget#PageRoot,
+    QWidget#ScrollContent {{
+        background-color: transparent;
+        font-family: {FONT_SANS};
+    }}
+
+    QScrollArea#PageScrollArea,
+    QScrollArea#PageScrollArea > QWidget,
+    QScrollArea#PageScrollArea > QWidget > QWidget {{
+        background-color: transparent;
         border: none;
     }}
 
-    /* Apple-style elevated card */
-    QFrame#AppleCard {{
-        background-color: {p.card_bg};
+    /* Integrated frosted top header bar */
+    QWidget#TopHeaderBar {{
+        background-color: {header_bg};
+        border-bottom: 1px solid {p.header_border};
+    }}
+
+    QLabel#HeaderAppName {{
+        font-family: {FONT_DISPLAY};
+        font-size: 13.5px;
+        font-weight: 700;
+        color: {p.text_primary};
+        background: transparent;
+    }}
+
+    /* Apple segmented capsule navigation bar */
+    QFrame#NavCapsuleTrack {{
+        background-color: {p.nav_track_bg};
+        border: 1px solid {p.nav_track_border};
+        border-radius: 10px;
+    }}
+
+    QPushButton[navCapsule="true"] {{
+        background-color: transparent;
+        border: 1px solid transparent;
+        border-radius: 7px;
+        color: {p.text_secondary};
+        font-family: {FONT_SANS};
+        font-size: 12.5px;
+        font-weight: 600;
+        padding: 4px 14px;
+        outline: none;
+    }}
+    QPushButton[navCapsule="true"]:hover {{
+        color: {p.text_primary};
+    }}
+    QPushButton[navCapsule="true"]:checked {{
+        background-color: {p.nav_active_bg};
+        border: 1px solid {p.nav_active_border};
+        color: {p.nav_active_text};
+    }}
+
+    /* Bento glass cards */
+    QFrame#AppleCard,
+    QFrame#DeviceCapsuleBar {{
+        background-color: {card_bg};
         border: 1px solid {p.card_border};
         border-radius: 12px;
     }}
 
-    /* Recessed inner well (empty states, device rows, metric tiles) */
+    /* Inner wells, metric tiles, device rows */
     QFrame#InnerWell,
     QFrame#MetricTile,
     QFrame#DeviceRow {{
         background-color: {p.well_bg};
         border: 1px solid {p.well_border};
-        border-radius: 10px;
+        border-radius: 9px;
     }}
 
-    /* Hairline horizontal divider */
+    /* Hairline divider */
     QFrame#HairlineDivider {{
         background-color: {p.divider};
         border: none;
@@ -209,7 +305,7 @@ def build_app_qss(dark: bool | None = None) -> str:
     /* Typography hierarchy */
     QLabel#PageTitle {{
         font-family: {FONT_DISPLAY};
-        font-size: 24px;
+        font-size: 18px;
         font-weight: 700;
         color: {p.text_primary};
         background: transparent;
@@ -217,14 +313,14 @@ def build_app_qss(dark: bool | None = None) -> str:
 
     QLabel#PageSubtitle {{
         font-family: {FONT_SANS};
-        font-size: 13px;
+        font-size: 12px;
         color: {p.text_secondary};
         background: transparent;
     }}
 
     QLabel#CardTitle {{
         font-family: {FONT_DISPLAY};
-        font-size: 15px;
+        font-size: 13.5px;
         font-weight: 600;
         color: {p.text_primary};
         background: transparent;
@@ -232,7 +328,7 @@ def build_app_qss(dark: bool | None = None) -> str:
 
     QLabel#RowTitle {{
         font-family: {FONT_SANS};
-        font-size: 13.5px;
+        font-size: 12.5px;
         font-weight: 600;
         color: {p.text_primary};
         background: transparent;
@@ -240,21 +336,21 @@ def build_app_qss(dark: bool | None = None) -> str:
 
     QLabel#RowDesc {{
         font-family: {FONT_SANS};
-        font-size: 12px;
+        font-size: 11.5px;
         color: {p.text_secondary};
         background: transparent;
     }}
 
     QLabel#MutedCaption {{
         font-family: {FONT_SANS};
-        font-size: 12px;
+        font-size: 11px;
         color: {p.text_tertiary};
         background: transparent;
     }}
 
     QLabel#MetricValue {{
         font-family: {FONT_DISPLAY};
-        font-size: 20px;
+        font-size: 17px;
         font-weight: 700;
         color: {p.text_primary};
         background: transparent;
@@ -262,7 +358,7 @@ def build_app_qss(dark: bool | None = None) -> str:
 
     QLabel#AccentValue {{
         font-family: {FONT_DISPLAY};
-        font-size: 14px;
+        font-size: 13px;
         font-weight: 700;
         color: {p.accent};
         background: transparent;
@@ -270,26 +366,26 @@ def build_app_qss(dark: bool | None = None) -> str:
 
     QLabel#MonoPath {{
         font-family: {FONT_MONO};
-        font-size: 12px;
+        font-size: 11.5px;
         color: {p.text_secondary};
         background: transparent;
     }}
 
-    /* Sticky bottom action bar */
+    /* Frosted bottom dock */
     QFrame#StickyActionBar {{
-        background-color: {p.footer_bg};
+        background-color: {footer_bg};
         border-top: 1px solid {p.footer_border};
     }}
 
-    /* Status pills */
+    /* Status capsules */
     QFrame#StatusPill[tone="neutral"] {{
         background-color: {p.chip_bg};
         border: 1px solid {p.chip_border};
-        border-radius: 10px;
+        border-radius: 9px;
     }}
     QFrame#StatusPill[tone="neutral"] QLabel {{
         color: {p.text_secondary};
-        font-size: 12px;
+        font-size: 11.5px;
         font-weight: 600;
         background: transparent;
     }}
@@ -297,11 +393,11 @@ def build_app_qss(dark: bool | None = None) -> str:
     QFrame#StatusPill[tone="blue"] {{
         background-color: {p.chip_checked_bg};
         border: 1px solid {p.chip_checked_border};
-        border-radius: 10px;
+        border-radius: 9px;
     }}
     QFrame#StatusPill[tone="blue"] QLabel {{
         color: {p.chip_checked_text};
-        font-size: 12px;
+        font-size: 11.5px;
         font-weight: 600;
         background: transparent;
     }}
@@ -309,11 +405,11 @@ def build_app_qss(dark: bool | None = None) -> str:
     QFrame#StatusPill[tone="emerald"] {{
         background-color: {p.banner_ok_bg};
         border: 1px solid {p.banner_ok_border};
-        border-radius: 10px;
+        border-radius: 9px;
     }}
     QFrame#StatusPill[tone="emerald"] QLabel {{
         color: {p.banner_ok_text};
-        font-size: 12px;
+        font-size: 11.5px;
         font-weight: 600;
         background: transparent;
     }}
@@ -321,23 +417,23 @@ def build_app_qss(dark: bool | None = None) -> str:
     QFrame#StatusPill[tone="amber"] {{
         background-color: {p.banner_warn_bg};
         border: 1px solid {p.banner_warn_border};
-        border-radius: 10px;
+        border-radius: 9px;
     }}
     QFrame#StatusPill[tone="amber"] QLabel {{
         color: {p.banner_warn_text};
-        font-size: 12px;
+        font-size: 11.5px;
         font-weight: 600;
         background: transparent;
     }}
 
     QFrame#StatusPill[tone="rose"] {{
-        background-color: rgba(239, 68, 68, 0.13);
-        border: 1px solid rgba(239, 68, 68, 0.32);
-        border-radius: 10px;
+        background-color: rgba(255, 69, 58, 0.14);
+        border: 1px solid rgba(255, 69, 58, 0.34);
+        border-radius: 9px;
     }}
     QFrame#StatusPill[tone="rose"] QLabel {{
         color: {p.danger};
-        font-size: 12px;
+        font-size: 11.5px;
         font-weight: 600;
         background: transparent;
     }}
@@ -350,7 +446,7 @@ def build_app_qss(dark: bool | None = None) -> str:
     }}
     QFrame#InlineBanner[variant="info"] QLabel {{
         color: {p.banner_info_text};
-        font-size: 12px;
+        font-size: 11.5px;
         background: transparent;
     }}
 
@@ -361,7 +457,7 @@ def build_app_qss(dark: bool | None = None) -> str:
     }}
     QFrame#InlineBanner[variant="warning"] QLabel {{
         color: {p.banner_warn_text};
-        font-size: 12px;
+        font-size: 11.5px;
         background: transparent;
     }}
 
@@ -372,20 +468,21 @@ def build_app_qss(dark: bool | None = None) -> str:
     }}
     QFrame#InlineBanner[variant="success"] QLabel {{
         color: {p.banner_ok_text};
-        font-size: 12px;
+        font-size: 11.5px;
         background: transparent;
     }}
 
-    /* Selectable pill chips (FPS, Presets, Position, Theme, Language) */
+    /* Selectable pill chips */
     QPushButton[chipStyle="pill"] {{
         background-color: {p.chip_bg};
         border: 1px solid {p.chip_border};
-        border-radius: 8px;
+        border-radius: 7px;
         color: {p.chip_text};
         font-family: {FONT_SANS};
-        font-size: 12.5px;
+        font-size: 12px;
         font-weight: 600;
-        padding: 6px 14px;
+        padding: 4px 10px;
+        outline: none;
     }}
     QPushButton[chipStyle="pill"]:hover {{
         background-color: {p.chip_hover};
@@ -396,17 +493,18 @@ def build_app_qss(dark: bool | None = None) -> str:
         color: {p.chip_checked_text};
     }}
 
-    /* Rich selectable option cards (Video Codec selector) */
+    /* Rich selectable codec cards */
     QPushButton[chipStyle="card"] {{
-        background-color: {p.well_bg};
-        border: 1px solid {p.well_border};
-        border-radius: 10px;
+        background-color: {p.chip_bg};
+        border: 1px solid {p.chip_border};
+        border-radius: 8px;
         color: {p.text_primary};
         font-family: {FONT_SANS};
-        font-size: 13px;
+        font-size: 12px;
         font-weight: 600;
-        padding: 10px 12px;
+        padding: 5px 8px;
         text-align: center;
+        outline: none;
     }}
     QPushButton[chipStyle="card"]:hover {{
         background-color: {p.chip_hover};
@@ -417,16 +515,41 @@ def build_app_qss(dark: bool | None = None) -> str:
         color: {p.chip_checked_text};
     }}
 
-    /* Danger action button (Stop Mirroring / Disconnect) */
+    /* High-contrast Apple Blue Primary Button (ALWAYS pure white text!) */
+    QPushButton#ApplePrimaryButton {{
+        background-color: {p.accent};
+        border: 1px solid {p.accent};
+        border-radius: 8px;
+        color: #FFFFFF;
+        font-family: {FONT_SANS};
+        font-size: 13px;
+        font-weight: 600;
+        padding: 6px 16px;
+    }}
+    QPushButton#ApplePrimaryButton:hover {{
+        background-color: {p.accent_hover};
+        border-color: {p.accent_hover};
+    }}
+    QPushButton#ApplePrimaryButton:pressed {{
+        background-color: {p.accent_pressed};
+        border-color: {p.accent_pressed};
+    }}
+    QPushButton#ApplePrimaryButton:disabled {{
+        background-color: {p.chip_bg};
+        border-color: {p.chip_border};
+        color: {p.text_tertiary};
+    }}
+
+    /* Danger / Stop Button (soft Apple red + pure white text!) */
     QPushButton#DangerButton {{
         background-color: {p.danger};
         border: 1px solid {p.danger};
         border-radius: 8px;
         color: #FFFFFF;
         font-family: {FONT_SANS};
-        font-size: 13.5px;
+        font-size: 13px;
         font-weight: 600;
-        padding: 6px 18px;
+        padding: 6px 16px;
     }}
     QPushButton#DangerButton:hover {{
         background-color: {p.danger_hover};
@@ -438,51 +561,34 @@ def build_app_qss(dark: bool | None = None) -> str:
         color: {p.text_tertiary};
     }}
 
-    /* Monospace Log Console */
+    /* Subtle glass icon/secondary buttons */
+    QPushButton#GlassActionBtn {{
+        background-color: {p.chip_bg};
+        border: 1px solid {p.chip_border};
+        border-radius: 7px;
+        color: {p.text_primary};
+        font-family: {FONT_SANS};
+        font-size: 12px;
+        font-weight: 600;
+        padding: 4px 10px;
+    }}
+    QPushButton#GlassActionBtn:hover {{
+        background-color: {p.chip_hover};
+    }}
+    QPushButton#GlassActionBtn:disabled {{
+        color: {p.text_tertiary};
+    }}
+
+    /* Monospace frosted log console */
     QPlainTextEdit#LogConsole {{
         background-color: {p.console_bg};
         border: 1px solid {p.console_border};
         border-radius: 10px;
         color: {p.console_text};
         font-family: {FONT_MONO};
-        font-size: 12.5px;
+        font-size: 12px;
         padding: 10px;
         selection-background-color: {p.accent};
         selection-color: #FFFFFF;
-    }}
-
-    /* Wizard step badge */
-    QFrame#StepPill[stepState="idle"] {{
-        background-color: {p.well_bg};
-        border: 1px solid {p.well_border};
-        border-radius: 8px;
-    }}
-    QFrame#StepPill[stepState="idle"] QLabel {{
-        color: {p.text_secondary};
-        font-size: 12px;
-        font-weight: 600;
-        background: transparent;
-    }}
-    QFrame#StepPill[stepState="active"] {{
-        background-color: {p.chip_checked_bg};
-        border: 1px solid {p.chip_checked_border};
-        border-radius: 8px;
-    }}
-    QFrame#StepPill[stepState="active"] QLabel {{
-        color: {p.chip_checked_text};
-        font-size: 12px;
-        font-weight: 700;
-        background: transparent;
-    }}
-    QFrame#StepPill[stepState="done"] {{
-        background-color: {p.banner_ok_bg};
-        border: 1px solid {p.banner_ok_border};
-        border-radius: 8px;
-    }}
-    QFrame#StepPill[stepState="done"] QLabel {{
-        color: {p.banner_ok_text};
-        font-size: 12px;
-        font-weight: 700;
-        background: transparent;
     }}
     """
