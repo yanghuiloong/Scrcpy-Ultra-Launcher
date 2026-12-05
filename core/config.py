@@ -147,6 +147,21 @@ def normalize_material(value: str) -> str:
     return "acrylic"
 
 
+def normalize_optional_int(value: Any, *, min_val: int | None = None, max_val: int | None = None) -> int | None:
+    """Safely parse an optional integer field (returning None if absent or invalid)."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        iv = int(value)
+    except (TypeError, ValueError):
+        return None
+    if min_val is not None and iv < min_val:
+        return None
+    if max_val is not None and iv > max_val:
+        return None
+    return iv
+
+
 def normalize_language(value: str) -> str:
     """Normalize language code to 'zh' or 'en'."""
     if isinstance(value, str) and value.lower().startswith("en"):
@@ -199,12 +214,26 @@ class AppConfig:
 
     # Wireless & history
     last_ip: str = ""
+    last_device_serial: str = ""
     wireless_history: list[dict[str, str]] = field(default_factory=list)
+
+    # Remembered mirror window geometry (physical client-area px matching scrcpy CLI flags)
+    mirror_window_x: int | None = None
+    mirror_window_y: int | None = None
+    mirror_window_width: int | None = None
+    mirror_window_height: int | None = None
+
+    # Remembered launcher window geometry (Qt logical px)
+    launcher_window_x: int | None = None
+    launcher_window_y: int | None = None
+    launcher_window_width: int | None = None
+    launcher_window_height: int | None = None
 
     # UI preferences
     language: str = "zh"
     theme_mode: str = "auto"
     window_material: str = "acrylic"
+    log_auto_scroll: bool = True
     show_tutorial: bool = True
     user_has_custom_settings: bool = False
 
@@ -229,10 +258,20 @@ class AppConfig:
             "print_fps": self.print_fps,
             "altsnap_enabled": self.altsnap_enabled,
             "last_ip": self.last_ip,
+            "last_device_serial": self.last_device_serial,
             "wireless_history": self.wireless_history,
+            "mirror_window_x": self.mirror_window_x,
+            "mirror_window_y": self.mirror_window_y,
+            "mirror_window_width": self.mirror_window_width,
+            "mirror_window_height": self.mirror_window_height,
+            "launcher_window_x": self.launcher_window_x,
+            "launcher_window_y": self.launcher_window_y,
+            "launcher_window_width": self.launcher_window_width,
+            "launcher_window_height": self.launcher_window_height,
             "language": self.language,
             "theme_mode": self.theme_mode,
             "window_material": self.window_material,
+            "log_auto_scroll": self.log_auto_scroll,
             "show_tutorial": self.show_tutorial,
             "user_has_custom_settings": self.user_has_custom_settings,
         }
@@ -301,10 +340,20 @@ class AppConfig:
             print_fps=bool(data.get("print_fps", False)),
             altsnap_enabled=bool(data.get("altsnap_enabled", True)),
             last_ip=last_ip,
+            last_device_serial=str(data.get("last_device_serial", "") or "").strip(),
             wireless_history=history[:MAX_WIRELESS_HISTORY],
+            mirror_window_x=normalize_optional_int(data.get("mirror_window_x"), min_val=-16000, max_val=32000),
+            mirror_window_y=normalize_optional_int(data.get("mirror_window_y"), min_val=-16000, max_val=32000),
+            mirror_window_width=normalize_optional_int(data.get("mirror_window_width"), min_val=160, max_val=16000),
+            mirror_window_height=normalize_optional_int(data.get("mirror_window_height"), min_val=160, max_val=16000),
+            launcher_window_x=normalize_optional_int(data.get("launcher_window_x"), min_val=-16000, max_val=32000),
+            launcher_window_y=normalize_optional_int(data.get("launcher_window_y"), min_val=-16000, max_val=32000),
+            launcher_window_width=normalize_optional_int(data.get("launcher_window_width"), min_val=640, max_val=8000),
+            launcher_window_height=normalize_optional_int(data.get("launcher_window_height"), min_val=480, max_val=6000),
             language=normalize_language(data.get("language", "zh")),
             theme_mode=normalize_theme(data.get("theme_mode", "auto")),
             window_material=normalize_material(data.get("window_material", "acrylic")),
+            log_auto_scroll=bool(data.get("log_auto_scroll", True)),
             show_tutorial=bool(data.get("show_tutorial", True)),
             user_has_custom_settings=bool(data.get("user_has_custom_settings", False)),
         )

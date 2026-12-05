@@ -29,6 +29,7 @@ class MonitorPage(QWidget):
     stop_mirror_requested = Signal()
     logs_copied = Signal()
     logs_cleared = Signal()
+    auto_scroll_changed = Signal(bool)
 
     def __init__(self, i18n: I18n, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -97,6 +98,9 @@ class MonitorPage(QWidget):
 
         self._auto_scroll_cb = CheckBox("", self._console_card)
         self._auto_scroll_cb.setChecked(True)
+        self._auto_scroll_cb.stateChanged.connect(
+            lambda _state: self.auto_scroll_changed.emit(self._auto_scroll_cb.isChecked())
+        )
         self._console_card.header_layout.addWidget(self._auto_scroll_cb)
 
         self._copy_btn = PushButton(FluentIcon.COPY, "", self._console_card)
@@ -117,6 +121,11 @@ class MonitorPage(QWidget):
         self._console_card.body_layout.addWidget(self._console, 1)
 
         root.addWidget(self._console_card, 1)
+
+    def set_auto_scroll(self, enabled: bool) -> None:
+        self._auto_scroll_cb.blockSignals(True)
+        self._auto_scroll_cb.setChecked(bool(enabled))
+        self._auto_scroll_cb.blockSignals(False)
 
     # ------------------------------------------------------------ Public API
     def append_log(self, text: str) -> None:

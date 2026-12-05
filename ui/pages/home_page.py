@@ -839,6 +839,10 @@ class HomePage(QWidget):
         if self._syncing_ui:
             return
         self._config.window_position = pos_key
+        # User explicitly selected a preset position: reset remembered (x, y) while keeping remembered size
+        self._config.mirror_window_x = None
+        self._config.mirror_window_y = None
+        self._config.user_has_custom_settings = True
         self.params_changed.emit()
 
     def _on_behavior_changed(self, _checked: bool) -> None:
@@ -847,6 +851,7 @@ class HomePage(QWidget):
         self._config.borderless = self._sw_borderless.is_checked()
         self._config.screen_off = self._sw_screen_off.is_checked()
         self._config.stay_awake = self._sw_stay_awake.is_checked()
+        self._config.user_has_custom_settings = True
         self._sync_corner_enabled_state(animate=True)
         self.params_changed.emit()
 
@@ -854,6 +859,7 @@ class HomePage(QWidget):
         if self._syncing_ui:
             return
         self._config.altsnap_enabled = checked
+        self._config.user_has_custom_settings = True
         self.altsnap_toggled.emit(checked)
         self.params_changed.emit()
 
@@ -862,12 +868,14 @@ class HomePage(QWidget):
         if self._syncing_ui:
             return
         self._config.rounded_corners = checked
+        self._config.user_has_custom_settings = True
         self._emit_rounded_changed()
         self.params_changed.emit()
 
     def _on_corner_style_changed(self, style: str) -> None:
         if not self._syncing_ui:
             self._config.corner_style = style
+            self._config.user_has_custom_settings = True
         self._sync_corner_enabled_state()
         if self._syncing_ui:
             return
@@ -880,6 +888,7 @@ class HomePage(QWidget):
         if self._syncing_ui:
             return
         self._config.corner_radius = int(value)
+        self._config.user_has_custom_settings = True
         self._emit_rounded_changed()
         self.params_changed.emit()
 
@@ -887,6 +896,7 @@ class HomePage(QWidget):
         if self._syncing_ui:
             return
         self._config.smooth_bezel = checked
+        self._config.user_has_custom_settings = True
         self._emit_rounded_changed()
         self.params_changed.emit()
 
@@ -894,6 +904,7 @@ class HomePage(QWidget):
         if self._syncing_ui:
             return
         self._config.window_glow = checked
+        self._config.user_has_custom_settings = True
         self._emit_rounded_changed()
         self.params_changed.emit()
 

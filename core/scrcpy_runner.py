@@ -43,6 +43,7 @@ def build_scrcpy_command(
     device_serial: str,
     config: AppConfig,
     screen_width: int = 1920,
+    restore_rect: tuple[int | None, int | None, int | None, int | None] | None = None,
 ) -> list[str]:
     """Assemble the exact official scrcpy CLI command from AppConfig."""
     command: list[str] = [str(scrcpy_exe), "-s", device_serial]
@@ -74,12 +75,28 @@ def build_scrcpy_command(
     if config.print_fps:
         command.append("--print-fps")
 
-    # Window position
-    if config.window_position == "top-left":
+    # Window geometry: restore remembered mirror position & size when available;
+    # fall back to window_position preset when user explicitly chose a preset position.
+    rx = ry = rw = rh = None
+    if restore_rect is not None:
+        rx, ry, rw, rh = restore_rect
+    else:
+        rx = config.mirror_window_x
+        ry = config.mirror_window_y
+        rw = config.mirror_window_width
+        rh = config.mirror_window_height
+
+    if rx is not None and ry is not None:
+        command.extend(["--window-x", str(int(rx)), "--window-y", str(int(ry))])
+    elif config.window_position == "top-left":
         command.extend(["--window-x", "50", "--window-y", "50"])
     elif config.window_position == "top-right":
-        x_pos = max(50, int(screen_width) - 500)
+        est_w = int(rw) if (rw is not None and rw >= 160) else 500
+        x_pos = max(50, int(screen_width) - est_w - 40)
         command.extend(["--window-x", str(x_pos), "--window-y", "50"])
+
+    if rw is not None and rh is not None and rw >= 160 and rh >= 160:
+        command.extend(["--window-width", str(int(rw)), "--window-height", str(int(rh))])
 
     # Always bind Left Ctrl as shortcut modifier to avoid AltSnap Alt+Drag conflicts
     command.append("--shortcut-mod=lctrl")

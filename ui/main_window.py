@@ -67,7 +67,7 @@ from core.hardware_advisor import SCENE_PRESETS, HardwareAdvisor, SmartRecommend
 from core.i18n import I18n
 from core.paths import AppPaths
 from core.scrcpy_runner import LaunchSpec, ScrcpyWorker, build_scrcpy_command
-from core.window_rounder import WindowRounder, is_win11_or_newer
+from core.window_rounder import WindowRounder, clamp_mirror_rect_to_monitors, is_win11_or_newer
 from ui.components.tutorial_dialog import TutorialDialog
 from ui.pages.home_page import HomePage
 from ui.pages.monitor_page import MonitorPage
@@ -419,17 +419,19 @@ class MainWindow(FramelessWindow):
 
         # Core services (100% preserved)
         self._paths = AppPaths()
+        self._config_existed_on_start = self._paths.config_path.is_file()
         self._config_manager = ConfigManager(self._paths.config_path)
         self._config: AppConfig = self._config_manager.load()
         self._i18n = I18n(self._config.language)
         self._altsnap = AltSnapManager(self._paths)
         self._window_rounder = WindowRounder(self)
         self._window_rounder.attached.connect(self._on_window_rounder_attached)
+        self._window_rounder.mirror_geometry_changed.connect(self._on_mirror_geometry_changed)
         self._pc_info = HardwareAdvisor.get_pc_info()
 
         # Runtime state
         self._devices: list[DeviceInfo] = []
-        self._selected_serial: str = ""
+        self._selected_serial: str = self._config.last_device_serial
         self._pending_wireless_serial: str | None = None
         self._smart_rec: SmartRecommendation | None = None
         self._auto_config_done_once = False
@@ -444,6 +446,8 @@ class MainWindow(FramelessWindow):
         self._applying_theme = False
         self._session_borderless = False
         self._pending_texture_size: tuple[int, int] | None = None
+        self._launcher_geo_ready = False
+        self._last_normal_launcher_geo: tuple[int, int, int, int] | None = None
 
         # Background workers
         self._monitor_worker: DeviceMonitorWorker | None = None
@@ -460,14 +464,19 @@ class MainWindow(FramelessWindow):
         self._debounce_timer.setInterval(1000)
         self._debounce_timer.timeout.connect(self._on_hotplug_debounced)
 
+        # Debounce timer for persisting launcher / mirror window geometry changes
+        self._geo_save_timer = QTimer(self)
+        self._geo_save_timer.setSingleShot(True)
+        self._geo_save_timer.setInterval(500)
+        self._geo_save_timer.timeout.connect(self._persist_remembered_geometries)
+
         # Build frameless frosted shell & pages
         self._setup_shell()
         self._init_pages()
         self._apply_theme(self._config.theme_mode, persist=False)
         qconfig.themeChanged.connect(self._on_system_theme_changed)
         self._retranslate_all()
-        self.resize(780, 580)
-        self._center_on_screen()
+        self._restore_launcher_geometry()
 
         # Non-blocking startup tasks
         QTimer.singleShot(80, self._startup_sequence)
@@ -640,6 +649,105 @@ class MainWindow(FramelessWindow):
         y = geo.y() + (geo.height() - self.height()) // 2
         self.move(max(geo.x(), x), max(geo.y(), y))
 
+    def _restore_launcher_geometry(self) -> None:
+        """Restore remembered launcher window size & position safely onto connected screens."""
+        cfg = self._config
+        w = cfg.launcher_window_width if cfg.launcher_window_width is not None else 780
+        h = cfg.launcher_window_height if cfg.launcher_window_height is not None else 580
+        w = max(self.minimumWidth(), int(w))
+        h = max(self.minimumHeight(), int(h))
+
+        target_screen = QGuiApplication.primaryScreen()
+        if cfg.launcher_window_x is not None and cfg.launcher_window_y is not None:
+            cx = int(cfg.launcher_window_x) + w // 2
+            cy = int(cfg.launcher_window_y) + h // 2
+            for scr in QGuiApplication.screens():
+                if scr.availableGeometry().contains(cx, cy):
+                    target_screen = scr
+                    break
+
+        if target_screen is not None:
+            avail = target_screen.availableGeometry()
+            w = min(w, avail.width())
+            h = min(h, avail.height())
+            self.resize(w, h)
+            if cfg.launcher_window_x is not None and cfg.launcher_window_y is not None:
+                min_x = avail.left()
+                max_x = max(min_x, avail.right() - w + 1)
+                min_y = avail.top()
+                max_y = max(min_y, avail.bottom() - h + 1)
+                nx = max(min_x, min(int(cfg.launcher_window_x), max_x))
+                ny = max(min_y, min(int(cfg.launcher_window_y), max_y))
+                self.move(nx, ny)
+                self._last_normal_launcher_geo = (nx, ny, w, h)
+                return
+            self._center_on_screen()
+            self._last_normal_launcher_geo = (int(self.x()), int(self.y()), int(self.width()), int(self.height()))
+        else:
+            self.resize(w, h)
+            self._center_on_screen()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        if not hasattr(self, "_launcher_geo_ready"):
+            return
+        self._launcher_geo_ready = True
+        if not self.isMinimized() and not self.isMaximized() and not self._hidden_for_pure_mode:
+            self._last_normal_launcher_geo = (int(self.x()), int(self.y()), int(self.width()), int(self.height()))
+
+    def moveEvent(self, event) -> None:  # noqa: N802
+        super().moveEvent(event)
+        self._record_launcher_geometry()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._record_launcher_geometry()
+
+    def _record_launcher_geometry(self) -> None:
+        if (
+            not getattr(self, "_launcher_geo_ready", False)
+            or getattr(self, "_shutting_down", False)
+            or getattr(self, "_hidden_for_pure_mode", False)
+            or not self.isVisible()
+            or self.isMinimized()
+            or self.isMaximized()
+        ):
+            return
+        w, h = int(self.width()), int(self.height())
+        if w >= self.minimumWidth() and h >= self.minimumHeight():
+            geo = (int(self.x()), int(self.y()), w, h)
+            if geo != self._last_normal_launcher_geo:
+                self._last_normal_launcher_geo = geo
+                self._geo_save_timer.start()
+
+    def _on_mirror_geometry_changed(self, x: int, y: int, w: int, h: int) -> None:
+        self._config.mirror_window_x = int(x)
+        self._config.mirror_window_y = int(y)
+        self._config.mirror_window_width = int(w)
+        self._config.mirror_window_height = int(h)
+        if not self._shutting_down:
+            self._geo_save_timer.start()
+
+    def _capture_mirror_geometry_to_config(self, *, save: bool = False) -> None:
+        rect = self._window_rounder.last_valid_client_rect
+        if rect is not None:
+            self._config.mirror_window_x = int(rect[0])
+            self._config.mirror_window_y = int(rect[1])
+            self._config.mirror_window_width = int(rect[2])
+            self._config.mirror_window_height = int(rect[3])
+        if save:
+            self._config_manager.save(self._config)
+
+    def _persist_remembered_geometries(self) -> None:
+        if self._last_normal_launcher_geo is not None:
+            lx, ly, lw, lh = self._last_normal_launcher_geo
+            self._config.launcher_window_x = lx
+            self._config.launcher_window_y = ly
+            self._config.launcher_window_width = lw
+            self._config.launcher_window_height = lh
+        self._capture_mirror_geometry_to_config(save=False)
+        self._config_manager.save(self._config)
+
     def _enforce_transparent_containers(self) -> None:
         """Guarantee no top-level or scroll container acquires an opaque fill after setTheme()."""
         if self._shutting_down:
@@ -788,9 +896,11 @@ class MainWindow(FramelessWindow):
         self._wireless_page.delete_history_requested.connect(self._delete_wireless_history)
 
         # Monitor page connections
+        self._monitor_page.set_auto_scroll(self._config.log_auto_scroll)
         self._monitor_page.back_to_home_requested.connect(lambda: self.switch_page("home"))
         self._monitor_page.start_mirror_requested.connect(self._start_mirroring)
         self._monitor_page.stop_mirror_requested.connect(self._stop_mirroring)
+        self._monitor_page.auto_scroll_changed.connect(self._on_log_auto_scroll_changed)
         self._monitor_page.logs_copied.connect(
             lambda: self._toast_success(self._i18n.t("log_copied_toast"))
         )
@@ -1073,11 +1183,16 @@ class MainWindow(FramelessWindow):
             dev = self._find_device(self._selected_serial)
             if dev is not None:
                 self._log(t("log_auto_select", name=dev.display_name(t("device_wireless_suffix"))))
+                self._config.last_device_serial = dev.serial
                 self._config_manager.record_wireless_connection(
                     self._config, dev.serial, dev.friendly_model
                 )
                 self._config_manager.save(self._config)
-        elif self._selected_serial not in available_serials:
+        elif self._selected_serial in available_serials:
+            pass
+        elif self._config.last_device_serial and self._config.last_device_serial in available_serials:
+            self._selected_serial = self._config.last_device_serial
+        else:
             self._selected_serial = available_serials[0] if available_serials else ""
 
         history_updated = False
@@ -1118,7 +1233,13 @@ class MainWindow(FramelessWindow):
                 self._smart_rec = HardwareAdvisor.generate_recommendation(
                     current.screen_size, current.friendly_model, self._pc_info.ram_gb
                 )
-                if not self._config.user_has_custom_settings and not self._auto_config_done_once:
+                # Only run automatic smart recommendation ONCE on a truly fresh install (no config.json yet).
+                # Once any config exists, NEVER overwrite user settings automatically on startup!
+                if (
+                    not self._config_existed_on_start
+                    and not self._config.user_has_custom_settings
+                    and not self._auto_config_done_once
+                ):
                     self._apply_smart_recommendation(current, show_toast=False)
                 elif not self._auto_config_done_once:
                     self._log(t("log_using_saved_params"))
@@ -1129,6 +1250,9 @@ class MainWindow(FramelessWindow):
 
     def _on_device_selected(self, serial: str) -> None:
         self._selected_serial = serial
+        if serial and serial != self._config.last_device_serial:
+            self._config.last_device_serial = serial
+            self._config_manager.save(self._config)
         dev = self._find_device(serial)
         if dev is not None:
             self._smart_rec = HardwareAdvisor.generate_recommendation(
@@ -1180,6 +1304,7 @@ class MainWindow(FramelessWindow):
         self._config.fps = rec.fps
         self._config.bitrate = rec.bitrate
         self._config.codec = rec.codec
+        self._config.user_has_custom_settings = True
         self._home_page.apply_config_to_ui(self._config)
         self._home_page.set_smart_recommendation(rec, active=True)
         self._config_manager.save(self._config)
@@ -1199,6 +1324,11 @@ class MainWindow(FramelessWindow):
             self._toast_success(t("preset_applied_toast", name=t("preset_smart")))
 
     def _on_config_mutated(self) -> None:
+        self._config.user_has_custom_settings = True
+        self._config_manager.save(self._config)
+
+    def _on_log_auto_scroll_changed(self, enabled: bool) -> None:
+        self._config.log_auto_scroll = bool(enabled)
         self._config_manager.save(self._config)
 
     # ------------------------------------------------------- Wireless Actions
@@ -1386,9 +1516,25 @@ class MainWindow(FramelessWindow):
             self._altsnap.ensure_running()
 
         screen = QGuiApplication.primaryScreen()
-        screen_width = screen.geometry().width() if screen is not None else 1920
+        if screen is not None:
+            screen_width = int(round(screen.geometry().width() * screen.devicePixelRatio()))
+        else:
+            screen_width = 1920
 
-        command = build_scrcpy_command(scrcpy_exe, dev.serial, self._config, screen_width=screen_width)
+        restore_rect = clamp_mirror_rect_to_monitors(
+            self._config.mirror_window_x,
+            self._config.mirror_window_y,
+            self._config.mirror_window_width,
+            self._config.mirror_window_height,
+            borderless=self._config.borderless,
+        )
+        command = build_scrcpy_command(
+            scrcpy_exe,
+            dev.serial,
+            self._config,
+            screen_width=screen_width,
+            restore_rect=restore_rect,
+        )
         codec_short = codec_to_cli(self._config.codec).upper()
         profile_summary = f"{self._config.resolution} · {self._config.fps} · {codec_short} · {self._config.bitrate}M"
         display_name = dev.display_name(t("device_wireless_suffix"))
@@ -1424,6 +1570,7 @@ class MainWindow(FramelessWindow):
         worker.start()
 
     def _stop_mirroring(self) -> None:
+        self._capture_mirror_geometry_to_config(save=True)
         if self._scrcpy_worker is not None and self._scrcpy_worker.isRunning():
             self._log(self._i18n.t("log_scrcpy_stopping"))
             self._scrcpy_worker.stop_session()
@@ -1445,8 +1592,9 @@ class MainWindow(FramelessWindow):
             if self._pending_texture_size is not None:
                 self._window_rounder.set_true_aspect_ratio(*self._pending_texture_size)
         else:
-            # Bordered mode: 100% pure native Windows scrcpy window (zero SetWindowRgn/overlays)
-            self._window_rounder.detach()
+            # Bordered mode: 100% pure native Windows scrcpy window (zero SetWindowRgn/overlays),
+            # with read-only client-area geometry tracking so last position & size are still remembered.
+            self._window_rounder.track_geometry_only(pid)
         self._home_page.set_mirroring_state(True)
         self._monitor_page.set_session_state(
             running=True,
@@ -1483,6 +1631,7 @@ class MainWindow(FramelessWindow):
             self._window_rounder.set_true_aspect_ratio(tex_w, tex_h)
 
     def _on_scrcpy_exited(self, return_code: int, was_user_stopped: bool) -> None:
+        self._capture_mirror_geometry_to_config(save=True)
         self._scrcpy_worker = None
         self._session_borderless = False
         self._pending_texture_size = None
@@ -1579,6 +1728,8 @@ class MainWindow(FramelessWindow):
         """Terminate all workers, overlays, and child processes cleanly on exit."""
         self._shutting_down = True
         self._debounce_timer.stop()
+        self._geo_save_timer.stop()
+        self._persist_remembered_geometries()
 
         if self._monitor_worker is not None:
             self._monitor_worker.stop()

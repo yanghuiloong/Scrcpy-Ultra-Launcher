@@ -163,6 +163,15 @@ if IS_WINDOWS:
     _user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(_RECT)]
     _user32.GetWindowRect.restype = wintypes.BOOL
 
+    _user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(_RECT)]
+    _user32.GetClientRect.restype = wintypes.BOOL
+
+    _user32.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(_POINT)]
+    _user32.ClientToScreen.restype = wintypes.BOOL
+
+    _user32.MonitorFromRect.argtypes = [ctypes.POINTER(_RECT), wintypes.DWORD]
+    _user32.MonitorFromRect.restype = wintypes.HMONITOR
+
     _user32.SetWindowRgn.argtypes = [wintypes.HWND, wintypes.HRGN, wintypes.BOOL]
     _user32.SetWindowRgn.restype = ctypes.c_int
 
@@ -255,6 +264,90 @@ def _get_window_dpi(hwnd: int) -> int:
         return dpi if dpi >= 72 else 96
     except Exception:
         return 96
+
+
+def _get_client_screen_rect(hwnd: int) -> tuple[int, int, int, int] | None:
+    """Return physical `(client_x, client_y, client_w, client_h)` matching scrcpy --window-* flags.
+
+    In borderless mode this equals GetWindowRect; in bordered mode it excludes OS borders
+    and titlebar so passing it back to scrcpy --window-x/y/width/height produces zero drift.
+    """
+    if not IS_WINDOWS or not hwnd:
+        return None
+    cr = _RECT()
+    if not _user32.GetClientRect(hwnd, ctypes.byref(cr)):
+        return None
+    cw = int(cr.right - cr.left)
+    ch = int(cr.bottom - cr.top)
+    if cw < 40 or ch < 40:
+        return None
+    pt = _POINT(0, 0)
+    if not _user32.ClientToScreen(hwnd, ctypes.byref(pt)):
+        return None
+    return (int(pt.x), int(pt.y), cw, ch)
+
+
+def clamp_mirror_rect_to_monitors(
+    x: int | None,
+    y: int | None,
+    w: int | None,
+    h: int | None,
+    *,
+    borderless: bool = True,
+) -> tuple[int | None, int | None, int | None, int | None]:
+    """Clamp remembered physical mirror client-area geometry safely onto connected monitors."""
+    has_size = w is not None and h is not None and int(w) >= 160 and int(h) >= 160
+    has_pos = x is not None and y is not None
+    if not has_size and not has_pos:
+        return (None, None, None, None)
+
+    rw = int(w) if has_size else None
+    rh = int(h) if has_size else None
+    rx = int(x) if has_pos else None
+    ry = int(y) if has_pos else None
+
+    if not IS_WINDOWS:
+        return (rx, ry, rw, rh)
+
+    probe_w = rw if rw is not None else 540
+    probe_h = rh if rh is not None else 360
+    probe_x = rx if rx is not None else 100
+    probe_y = ry if ry is not None else 100
+    probe = _RECT(probe_x, probe_y, probe_x + probe_w, probe_y + probe_h)
+    hmon = _user32.MonitorFromRect(ctypes.byref(probe), MONITOR_DEFAULTTONEAREST)
+    if not hmon:
+        return (rx, ry, rw, rh)
+
+    mi = _MONITORINFO()
+    mi.cbSize = ctypes.sizeof(_MONITORINFO)
+    if not _user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+        return (rx, ry, rw, rh)
+
+    work = mi.rcWork
+    work_w = max(240, int(work.right - work.left))
+    work_h = max(240, int(work.bottom - work.top))
+    top_margin = 0 if borderless else 48
+    side_margin = 0 if borderless else 16
+
+    if rw is not None and rh is not None:
+        max_w = max(220, work_w - side_margin * 2)
+        max_h = max(220, work_h - top_margin - side_margin)
+        if rw > max_w or rh > max_h:
+            scale = min(max_w / float(rw), max_h / float(rh))
+            rw = max(160, int(round(rw * scale)))
+            rh = max(160, int(round(rh * scale)))
+
+    if rx is not None and ry is not None:
+        eff_w = rw if rw is not None else min(540, work_w)
+        eff_h = rh if rh is not None else min(360, work_h)
+        min_x = int(work.left) + side_margin
+        max_x = max(min_x, int(work.right) - eff_w - side_margin)
+        min_y = int(work.top) + top_margin
+        max_y = max(min_y, int(work.bottom) - eff_h - side_margin)
+        rx = max(min_x, min(rx, max_x))
+        ry = max(min_y, min(ry, max_y))
+
+    return (rx, ry, rw, rh)
 
 
 def _get_work_area_for_hwnd(hwnd: int) -> tuple[int, int, int, int]:
@@ -433,15 +526,22 @@ def _set_dwm_corner_preference(hwnd: int, pref: int) -> bool:
 
 
 class WindowRounder(QObject):
-    """Attaches to a borderless scrcpy process to maintain G2 corners, bezel, glow, and 8-way resize."""
+    """Attaches to a borderless scrcpy process to maintain G2 corners, bezel, glow, and 8-way resize.
 
-    attached = Signal(int)  # hwnd
+    Also provides 100% read-only client-area geometry tracking (`track_geometry_only`) for
+    bordered mode so both bordered and borderless sessions remember their last size & position.
+    """
+
+    attached = Signal(int)  # hwnd (borderless mode only)
+    mirror_geometry_changed = Signal(int, int, int, int)  # client_x, client_y, client_w, client_h
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._pid: int = 0
         self._hwnd: int | None = None
+        self._track_hwnd: int | None = None
         self._borderless: bool = False
+        self._track_geometry_only: bool = False
         self._enabled: bool = True
         self._radius: int = 24
         self._mode: str = "custom"  # "custom" | "native"
@@ -460,6 +560,7 @@ class WindowRounder(QObject):
         self._true_aspect: float | None = None
         self._fallback_aspect: float | None = None
         self._last_good_rect: tuple[int, int, int, int] | None = None
+        self._last_valid_client_rect: tuple[int, int, int, int] | None = None
 
         # Win+D / minimize restore animation synchronization + smooth fade-in state
         self._needs_restore_sync: bool = False
@@ -514,6 +615,55 @@ class WindowRounder(QObject):
     @property
     def is_restore_pending(self) -> bool:
         return self._restore_pending
+
+    @property
+    def last_valid_client_rect(self) -> tuple[int, int, int, int] | None:
+        """Last non-minimized, non-fullscreen physical client rect `(x, y, w, h)`."""
+        return self._last_valid_client_rect
+
+    def track_geometry_only(self, pid: int) -> None:
+        """Read-only window geometry tracking for bordered mode (zero SetWindowRgn/overlays)."""
+        self.detach()
+        if not IS_WINDOWS or pid <= 0:
+            return
+
+        self._pid = int(pid)
+        self._hwnd = None
+        self._track_hwnd = None
+        self._borderless = False
+        self._track_geometry_only = True
+
+        self._pid_cb_ref = _WINEVENTPROC(self._on_pid_win_event)
+        pid_hook = _user32.SetWinEventHook(
+            EVENT_SYSTEM_MOVESIZESTART,
+            EVENT_OBJECT_LOCATIONCHANGE,
+            None,
+            self._pid_cb_ref,
+            self._pid,
+            0,
+            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+        )
+        if pid_hook:
+            self._pid_hook = int(pid_hook)
+
+        self._poll_timer.start(150)
+        self._on_poll_tick()
+
+    def _record_valid_client_rect(self, hwnd: int) -> None:
+        """Record non-minimized, non-fullscreen client geometry for session persistence."""
+        if not IS_WINDOWS or not hwnd or _is_target_hidden_state(hwnd):
+            return
+        wrect = _RECT()
+        if not _user32.GetWindowRect(hwnd, ctypes.byref(wrect)):
+            return
+        if _is_fullscreen_or_maximized(hwnd, wrect):
+            return
+        crect = _get_client_screen_rect(hwnd)
+        if crect is None or crect[2] < 160 or crect[3] < 160:
+            return
+        if crect != self._last_valid_client_rect:
+            self._last_valid_client_rect = crect
+            self.mirror_geometry_changed.emit(*crect)
 
     def set_true_aspect_ratio(self, tex_width: int, tex_height: int) -> None:
         """Update authoritative phone video aspect ratio from scrcpy texture telemetry."""
@@ -644,10 +794,13 @@ class WindowRounder(QObject):
         self._fg_cb_ref = None
         self._pid = 0
         self._hwnd = None
+        self._track_hwnd = None
         self._borderless = False
+        self._track_geometry_only = False
         self._true_aspect = None
         self._fallback_aspect = None
         self._last_good_rect = None
+        self._last_valid_client_rect = None
         self._needs_restore_sync = False
         self._restore_pending = False
         self._restore_last_bounds = None
@@ -870,6 +1023,24 @@ class WindowRounder(QObject):
         _time: int,
     ) -> None:
         if not self._borderless:
+            if not self._track_geometry_only:
+                return
+            if event not in (
+                EVENT_SYSTEM_MOVESIZEEND,
+                EVENT_OBJECT_SHOW,
+                EVENT_OBJECT_LOCATIONCHANGE,
+            ):
+                return
+            if id_object != OBJID_WINDOW or id_child != 0 or not hwnd:
+                return
+            if self._track_hwnd is None:
+                found = _find_scrcpy_window(self._pid)
+                if found:
+                    self._track_hwnd = found
+                    self._poll_timer.setInterval(300)
+                    self._record_valid_client_rect(found)
+            elif int(hwnd) == self._track_hwnd:
+                self._record_valid_client_rect(self._track_hwnd)
             return
         if event not in (
             EVENT_SYSTEM_MOVESIZESTART,
@@ -933,8 +1104,18 @@ class WindowRounder(QObject):
             self._sync_overlays_z_order(self._hwnd)
 
     def _on_poll_tick(self) -> None:
-        if not IS_WINDOWS or self._pid <= 0 or not self._borderless:
+        if not IS_WINDOWS or self._pid <= 0 or (not self._borderless and not self._track_geometry_only):
             self._poll_timer.stop()
+            return
+        if self._track_geometry_only:
+            if self._track_hwnd is None or not _user32.IsWindow(self._track_hwnd):
+                found = _find_scrcpy_window(self._pid)
+                if found:
+                    self._track_hwnd = found
+                    self._poll_timer.setInterval(300)
+                    self._record_valid_client_rect(found)
+                return
+            self._record_valid_client_rect(self._track_hwnd)
             return
         if self._resizer.is_dragging:
             return
@@ -1091,6 +1272,9 @@ class WindowRounder(QObject):
         # 3. Keep non-intrusive outer 8-direction resize ring synced (hidden in fullscreen)
         if not fullscreen:
             self._resizer.sync(hwnd, rect.left, rect.top, width, height, overlay_r, dpi)
+            # Avoid persisting a transient distorted AltSnap rect while aspect-snap debounce is armed
+            if not self._snap_timer.isActive() or self._last_valid_client_rect is None:
+                self._record_valid_client_rect(hwnd)
         else:
             self._resizer.hide()
 
