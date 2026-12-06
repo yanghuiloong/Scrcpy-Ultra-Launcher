@@ -61,6 +61,7 @@ CORNER_RADIUS_MIN = 8
 CORNER_RADIUS_MAX = 48
 CORNER_STYLE_OPTIONS: list[str] = ["custom", "native"]
 MAX_WIRELESS_HISTORY = 15
+LAUNCHER_LAYOUT_VERSION = 2  # Bump when default compact launcher geometry tightens
 
 
 def normalize_codec(value: str) -> str:
@@ -210,6 +211,7 @@ class AppConfig:
     window_position: str = "center"
     show_log_on_start: bool = True
     print_fps: bool = False
+    smooth_video_pacing: bool = False
     altsnap_enabled: bool = True
 
     # Wireless & history
@@ -225,6 +227,7 @@ class AppConfig:
     mirror_window_height: int | None = None
 
     # Remembered launcher window geometry (Qt logical px)
+    launcher_layout_version: int = LAUNCHER_LAYOUT_VERSION
     launcher_window_x: int | None = None
     launcher_window_y: int | None = None
     launcher_window_width: int | None = None
@@ -276,6 +279,7 @@ class AppConfig:
             "window_position": self.window_position,
             "show_log_on_start": self.show_log_on_start,
             "print_fps": self.print_fps,
+            "smooth_video_pacing": self.smooth_video_pacing,
             "altsnap_enabled": self.altsnap_enabled,
             "last_ip": self.last_ip,
             "last_device_serial": self.last_device_serial,
@@ -285,6 +289,7 @@ class AppConfig:
             "mirror_window_y": self.mirror_window_y,
             "mirror_window_width": self.mirror_window_width,
             "mirror_window_height": self.mirror_window_height,
+            "launcher_layout_version": self.launcher_layout_version,
             "launcher_window_x": self.launcher_window_x,
             "launcher_window_y": self.launcher_window_y,
             "launcher_window_width": self.launcher_window_width,
@@ -342,6 +347,15 @@ class AppConfig:
                 }
             )
 
+        raw_layout_ver = normalize_optional_int(data.get("launcher_layout_version"), min_val=0, max_val=999) or 1
+        if raw_layout_ver < LAUNCHER_LAYOUT_VERSION:
+            # One-time migration from legacy taller layout (e.g. 780x580 / 840x620) to compact 780x530
+            launcher_w = None
+            launcher_h = None
+        else:
+            launcher_w = normalize_optional_int(data.get("launcher_window_width"), min_val=640, max_val=8000)
+            launcher_h = normalize_optional_int(data.get("launcher_window_height"), min_val=480, max_val=6000)
+
         return cls(
             resolution=normalize_resolution(data.get("resolution", "1080P (1920)")),
             fps=normalize_fps(data.get("fps", "60 fps")),
@@ -359,6 +373,7 @@ class AppConfig:
             window_position=normalize_position(data.get("window_position", "center")),
             show_log_on_start=bool(data.get("show_log_on_start", True)),
             print_fps=bool(data.get("print_fps", False)),
+            smooth_video_pacing=bool(data.get("smooth_video_pacing", False)),
             altsnap_enabled=bool(data.get("altsnap_enabled", True)),
             last_ip=last_ip,
             last_device_serial=str(data.get("last_device_serial", "") or "").strip(),
@@ -368,10 +383,11 @@ class AppConfig:
             mirror_window_y=normalize_optional_int(data.get("mirror_window_y"), min_val=-16000, max_val=32000),
             mirror_window_width=normalize_optional_int(data.get("mirror_window_width"), min_val=160, max_val=16000),
             mirror_window_height=normalize_optional_int(data.get("mirror_window_height"), min_val=160, max_val=16000),
+            launcher_layout_version=LAUNCHER_LAYOUT_VERSION,
             launcher_window_x=normalize_optional_int(data.get("launcher_window_x"), min_val=-16000, max_val=32000),
             launcher_window_y=normalize_optional_int(data.get("launcher_window_y"), min_val=-16000, max_val=32000),
-            launcher_window_width=normalize_optional_int(data.get("launcher_window_width"), min_val=640, max_val=8000),
-            launcher_window_height=normalize_optional_int(data.get("launcher_window_height"), min_val=480, max_val=6000),
+            launcher_window_width=launcher_w,
+            launcher_window_height=launcher_h,
             language=normalize_language(data.get("language", "zh")),
             theme_mode=normalize_theme(data.get("theme_mode", "auto")),
             window_material=normalize_material(data.get("window_material", "acrylic")),

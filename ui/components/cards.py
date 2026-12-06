@@ -293,15 +293,17 @@ class SwitchSettingRow(QWidget):
         description: str = "",
         checked: bool = False,
         parent: QWidget | None = None,
+        *,
+        word_wrap: bool = False,
     ) -> None:
         super().__init__(parent)
-        top = QHBoxLayout(self)
-        top.setContentsMargins(0, 0, 0, 0)
-        top.setSpacing(10)
+        self._top_layout = QHBoxLayout(self)
+        self._top_layout.setContentsMargins(0, 0, 0, 0)
+        self._top_layout.setSpacing(10)
 
         text_col = QVBoxLayout()
         text_col.setContentsMargins(0, 0, 0, 0)
-        text_col.setSpacing(1)
+        text_col.setSpacing(0)
 
         self.title_label = QLabel(title, self)
         self.title_label.setObjectName("RowTitle")
@@ -309,17 +311,22 @@ class SwitchSettingRow(QWidget):
 
         self.desc_label = QLabel(description, self)
         self.desc_label.setObjectName("RowDesc")
-        self.desc_label.setWordWrap(True)
+        self.desc_label.setWordWrap(word_wrap)
         text_col.addWidget(self.desc_label)
 
-        top.addLayout(text_col, 1)
+        self._top_layout.addLayout(text_col, 1)
 
         self.switch = SwitchButton(self)
         self.switch.setOnText("")
         self.switch.setOffText("")
         self.switch.setChecked(checked)
         self.switch.checkedChanged.connect(self.toggled.emit)
-        top.addWidget(self.switch, 0, Qt.AlignVCenter)
+        self._top_layout.addWidget(self.switch, 0, Qt.AlignVCenter)
+
+    def insert_before_switch(self, widget: QWidget) -> None:
+        """Insert a compact inline action control immediately to the left of the SwitchButton."""
+        idx = self._top_layout.indexOf(self.switch)
+        self._top_layout.insertWidget(max(0, idx), widget, 0, Qt.AlignVCenter)
 
     def set_texts(self, title: str, description: str) -> None:
         self.title_label.setText(title)

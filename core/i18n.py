@@ -89,6 +89,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "zh": "Native 保持手机原生分辨率，或限制长边以降低延迟",
         "en": "Keep native resolution or cap the longest edge for lower latency",
     },
+    "lbl_resolution_tooltip": {
+        "zh": "限制投屏视频最大边长（-m 参数），仅做等比降采样、不会超分放大超过设备原生分辨率的画面；修改后在下次启动投屏时生效。",
+        "en": "Caps the video's longest edge (-m). Downscales only — never upscales past the device's native resolution. Applies on next launch.",
+    },
     "lbl_fps": {"zh": "帧率上限", "en": "Max Frame Rate"},
     "lbl_codec": {"zh": "视频编码格式", "en": "Video Codec"},
     "codec_h265_title": {"zh": "H.265 (推荐)", "en": "H.265 (Rec.)"},
@@ -202,17 +206,38 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "zh": "传入 --print-fps，在日志页实时监控渲染帧率",
         "en": "Pass --print-fps to monitor live rendering FPS",
     },
+    "sw_smooth_pacing": {"zh": "观影防抖缓冲", "en": "Smooth Video Pacing"},
+    "sw_smooth_pacing_desc": {
+        "zh": "改善视频与弹幕抖动（约增 40–50ms 缓冲）",
+        "en": "Smoother video & danmaku (~40–50ms buffer)",
+    },
+    "sw_smooth_pacing_tooltip": {
+        "zh": (
+            "开启后自动附加 --video-buffer=40 --audio-buffer=50 并启用 SDL_RENDER_VSYNC=1，"
+            "按硬件时间戳均匀步进呈现帧，明显改善 144Hz 等高刷屏观看视频与滚动弹幕的卡顿感。\n"
+            "注意：会略微增加约 40–50ms 缓冲延迟，低延迟游戏场景建议保持关闭。"
+        ),
+        "en": (
+            "Adds --video-buffer=40 --audio-buffer=50 with SDL_RENDER_VSYNC=1 to pace frames "
+            "evenly on high-refresh monitors (e.g. 144Hz) for video and scrolling danmaku.\n"
+            "Note: Adds ~40–50ms buffering latency; keep off for lowest-latency gaming."
+        ),
+    },
     "sw_auto_exit": {"zh": "投屏关闭后退出启动器", "en": "Exit Launcher When Mirror Closes"},
     "sw_auto_exit_desc": {
         "zh": "关闭投屏窗口后自动保存设置并彻底退出程序",
         "en": "Save settings & quit when mirror closes",
     },
-    "sw_remember_geo": {"zh": "记忆窗口大小与位置", "en": "Remember Window Size & Position"},
+    "sw_remember_geo": {"zh": "记忆窗口大小与位置", "en": "Remember Window"},
     "sw_remember_geo_desc": {
-        "zh": "记住上次投屏尺寸与坐标；关闭则按默认启动",
-        "en": "Recall last size & position; off uses default",
+        "zh": "记住上次投屏尺寸与坐标",
+        "en": "Recall last size & pos",
     },
-    "btn_reset_window_geo": {"zh": "恢复默认", "en": "Reset Default"},
+    "btn_reset_window_geo": {"zh": "重置", "en": "Reset"},
+    "window_geo_saved_compact": {
+        "zh": "已记忆 {w}×{h}",
+        "en": "Saved {w}×{h}",
+    },
     "window_geo_saved_status": {
         "zh": "已记忆：{w}×{h}（坐标 {x}, {y}）",
         "en": "Saved: {w}×{h} at ({x}, {y})",
@@ -226,8 +251,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Currently using default size & centered position",
     },
     "home_reset_geo_tooltip": {
-        "zh": "当前已记忆上次投屏窗口位置与大小，点击一键恢复默认",
-        "en": "Remembered mirror window size & position active — click to reset to default",
+        "zh": "{status} — 点击一键恢复默认窗口大小与居中位置",
+        "en": "{status} — click to reset mirror window to default",
     },
     "toast_window_geo_reset": {
         "zh": "已恢复默认投屏窗口大小与位置",
@@ -313,6 +338,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "fps_ready_idle_hint": {"zh": "已开启 --print-fps · 等待推流", "en": "--print-fps on · Idle"},
     "fps_waiting_hint": {"zh": "等待帧率上报", "en": "Waiting for frames"},
     "fps_monitoring_hint": {"zh": "实时监控中 (--print-fps)", "en": "Live (--print-fps)"},
+    "fps_static_hint": {"zh": "画面静止（无新帧刷新）", "en": "Static screen (idle)"},
+    "fps_static_footer": {"zh": "静止 (0 FPS)", "en": "Static (0 FPS)"},
     "log_console_title": {"zh": "控制台输出", "en": "Console Output"},
     "log_auto_scroll": {"zh": "自动滚动", "en": "Auto-scroll"},
     "log_copied_toast": {"zh": "已复制全部日志到剪贴板", "en": "Logs copied to clipboard"},

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ctypes
 from ctypes import wintypes
+import os
 import re
 import subprocess
 import sys
@@ -167,7 +168,29 @@ class LaunchSpec:
     profile_summary: str
     adb_exe: str = "adb"
     codec_cli: str = "h265"
+    env_overrides: tuple[tuple[str, str], ...] = ()
     retry_log_message: str = "[INFO] Stream handshake mismatch detected; cleaning tunnel and auto-reconnecting..."
+
+
+def extract_resolution_max_size(resolution: str) -> int | None:
+    """Extract the `-m <max_size>` integer from a canonical resolution option, or None for Native."""
+    if not resolution or resolution == "Native":
+        return None
+    res_match = RES_NUM_RE.search(resolution)
+    if res_match:
+        try:
+            val = int(res_match.group(1))
+            return val if val > 0 else None
+        except ValueError:
+            return None
+    return None
+
+
+def build_scrcpy_env_overrides(config: AppConfig) -> dict[str, str]:
+    """Return child-process environment overrides for scrcpy (e.g. SDL3 VSync pacing)."""
+    if config.smooth_video_pacing:
+        return {"SDL_RENDER_VSYNC": "1"}
+    return {}
 
 
 def build_scrcpy_command(
@@ -180,11 +203,10 @@ def build_scrcpy_command(
     """Assemble the exact official scrcpy CLI command from AppConfig."""
     command: list[str] = [str(scrcpy_exe), "-s", device_serial]
 
-    # Resolution (-m)
-    if config.resolution != "Native":
-        res_match = RES_NUM_RE.search(config.resolution)
-        if res_match:
-            command.extend(["-m", res_match.group(1)])
+    # Resolution (-m): downscales only; Native omits -m
+    max_size = extract_resolution_max_size(config.resolution)
+    if max_size is not None:
+        command.extend(["-m", str(max_size)])
 
     # Max FPS
     fps_num = config.fps.replace(" fps", "").strip()
@@ -206,6 +228,8 @@ def build_scrcpy_command(
         command.append("--window-borderless")
     if config.print_fps:
         command.append("--print-fps")
+    if config.smooth_video_pacing:
+        command.extend(["--video-buffer=40", "--audio-buffer=50"])
 
     # Window geometry:
     # - When remember_window_geometry is True: restore remembered position & size (validated),
@@ -274,9 +298,14 @@ class ScrcpyWorker(QThread):
         received_stream = False
 
         try:
+            proc_env = None
+            if self.spec.env_overrides:
+                proc_env = os.environ.copy()
+                proc_env.update(dict(self.spec.env_overrides))
             proc = subprocess.Popen(
                 command,
                 cwd=str(self.spec.cwd),
+                env=proc_env,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,

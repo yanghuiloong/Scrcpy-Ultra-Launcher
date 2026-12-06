@@ -95,7 +95,7 @@ class TutorialDialog(MessageBoxBase):
         self._current_index = 0
 
         self.setClosableOnMaskClicked(True)
-        self.widget.setFixedWidth(504)
+        self.widget.setFixedWidth(548)
 
         # Eliminate MessageBoxBase's split two-tone bottom bar so the entire modal is ONE unified card
         self.yesButton.clearFocus()
@@ -104,8 +104,8 @@ class TutorialDialog(MessageBoxBase):
         self.buttonGroup.hide()
         self.buttonGroup.setFixedHeight(0)
 
-        self.viewLayout.setContentsMargins(20, 18, 20, 18)
-        self.viewLayout.setSpacing(12)
+        self.viewLayout.setContentsMargins(18, 14, 18, 14)
+        self.viewLayout.setSpacing(10)
 
         self._apply_modal_surface()
         self._build_content()
@@ -196,8 +196,8 @@ class TutorialDialog(MessageBoxBase):
             f"}}"
         )
         well_layout = QVBoxLayout(well)
-        well_layout.setContentsMargins(16, 14, 16, 14)
-        well_layout.setSpacing(8)
+        well_layout.setContentsMargins(16, 11, 16, 11)
+        well_layout.setSpacing(6)
 
         self._page_title = QLabel("", well)
         self._page_title.setStyleSheet(
@@ -209,9 +209,9 @@ class TutorialDialog(MessageBoxBase):
         self._content_label = QLabel("", well)
         self._content_label.setWordWrap(True)
         self._content_label.setAlignment(Qt.AlignTop | Qt.AlignLeft)
-        self._content_label.setMinimumHeight(164)
+        self._content_label.setMinimumHeight(136)
         self._content_label.setStyleSheet(
-            f"font-family: {FONT_SANS}; font-size: 13px; color: {p.text_primary}; "
+            f"font-family: {FONT_SANS}; font-size: 12.5px; color: {p.text_primary}; "
             f"border: none; background: transparent;"
         )
         well_layout.addWidget(self._content_label, 1)

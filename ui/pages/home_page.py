@@ -80,6 +80,8 @@ class HomePage(QWidget):
         self._selected_serial: str = ""
         self._is_scanning: bool = True
         self._is_mirroring: bool = False
+        self._session_print_fps: bool = False
+        self._last_live_fps: float | None = None
         self._altsnap_available: bool = True
         self._smart_rec: SmartRecommendation | None = None
         self._offline_count: int = 0
@@ -97,12 +99,12 @@ class HomePage(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        # Bento canvas (zero scroll at default 780x580!)
+        # Bento canvas (zero scroll at default 780x532!)
         canvas = QWidget(self)
         canvas.setObjectName("ScrollContent")
         canvas_layout = QVBoxLayout(canvas)
-        canvas_layout.setContentsMargins(16, 10, 16, 10)
-        canvas_layout.setSpacing(9)
+        canvas_layout.setContentsMargins(16, 7, 16, 7)
+        canvas_layout.setSpacing(7)
 
         # 1. Single-line unified Device Capsule Bar (no nested boxes!)
         self._build_device_capsule(canvas, canvas_layout)
@@ -119,14 +121,14 @@ class HomePage(QWidget):
 
         left_col = QVBoxLayout()
         left_col.setContentsMargins(0, 0, 0, 0)
-        left_col.setSpacing(10)
+        left_col.setSpacing(7)
         self._build_preset_card(canvas, left_col)
         self._build_video_card(canvas, left_col)
         bento_row.addLayout(left_col, 58)
 
         right_col = QVBoxLayout()
         right_col.setContentsMargins(0, 0, 0, 0)
-        right_col.setSpacing(8)
+        right_col.setSpacing(7)
         self._build_controls_card(canvas, right_col)
         self._build_corners_card(canvas, right_col)
         bento_row.addLayout(right_col, 42)
@@ -142,17 +144,17 @@ class HomePage(QWidget):
         bar = QFrame(parent)
         bar.setObjectName("DeviceCapsuleBar")
         bar.setAttribute(Qt.WA_StyledBackground, True)
-        bar.setFixedHeight(44)
+        bar.setFixedHeight(40)
 
         row = QHBoxLayout(bar)
-        row.setContentsMargins(12, 6, 10, 6)
+        row.setContentsMargins(12, 4, 10, 4)
         row.setSpacing(8)
 
         self._dev_dot = StatusDot("blue", size=8, parent=bar)
         row.addWidget(self._dev_dot, 0, Qt.AlignVCenter)
 
         self._device_combo = ComboBox(bar)
-        self._device_combo.setFixedHeight(30)
+        self._device_combo.setFixedHeight(28)
         self._device_combo.setMinimumWidth(195)
         self._device_combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self._device_combo.currentIndexChanged.connect(self._on_device_combo_changed)
@@ -167,13 +169,13 @@ class HomePage(QWidget):
         row.addWidget(self._screen_res_pill, 0, Qt.AlignVCenter)
 
         self._refresh_btn = TransparentToolButton(FluentIcon.SYNC, bar)
-        self._refresh_btn.setFixedSize(30, 30)
+        self._refresh_btn.setFixedSize(28, 28)
         self._refresh_btn.setFocusPolicy(Qt.NoFocus)
         self._refresh_btn.clicked.connect(self.refresh_requested.emit)
         row.addWidget(self._refresh_btn, 0, Qt.AlignVCenter)
 
         self._reset_adb_btn = TransparentToolButton(FluentIcon.POWER_BUTTON, bar)
-        self._reset_adb_btn.setFixedSize(30, 30)
+        self._reset_adb_btn.setFixedSize(28, 28)
         self._reset_adb_btn.setFocusPolicy(Qt.NoFocus)
         self._reset_adb_btn.clicked.connect(self.reset_adb_requested.emit)
         row.addWidget(self._reset_adb_btn, 0, Qt.AlignVCenter)
@@ -192,7 +194,7 @@ class HomePage(QWidget):
         card.setAttribute(Qt.WA_StyledBackground, True)
 
         layout = QHBoxLayout(card)
-        layout.setContentsMargins(12, 8, 12, 8)
+        layout.setContentsMargins(12, 6, 12, 6)
         layout.setSpacing(8)
 
         self._preset_title = QLabel("", card)
@@ -202,14 +204,14 @@ class HomePage(QWidget):
         self._preset_chips = ChoiceChipGroup(
             chip_style="pill",
             allow_none=True,
-            equal_stretch=True,
+            equal_stretch=False,
             spacing=5,
             parent=card,
         )
-        self._preset_chips.add_option("smart", "", min_height=28)
-        self._preset_chips.add_option("ultra_quality", "", min_height=28)
-        self._preset_chips.add_option("gaming", "", min_height=28)
-        self._preset_chips.add_option("low_latency", "", min_height=28)
+        self._preset_chips.add_option("smart", "", min_height=26)
+        self._preset_chips.add_option("ultra_quality", "", min_height=26)
+        self._preset_chips.add_option("gaming", "", min_height=26)
+        self._preset_chips.add_option("low_latency", "", min_height=26)
         self._preset_chips.selection_changed.connect(self.preset_selected.emit)
         layout.addWidget(self._preset_chips, 1)
 
@@ -217,6 +219,9 @@ class HomePage(QWidget):
 
     def _build_video_card(self, parent: QWidget, target_layout: QVBoxLayout) -> None:
         self._video_card = AppleCard("", FluentIcon.VIDEO, compact=True, parent=parent)
+        self._video_card._outer.setContentsMargins(14, 7, 14, 7)
+        self._video_card._outer.setSpacing(4)
+        self._video_card.body_layout.setSpacing(4)
 
         self._preset_badge = StatusPill("", tone="neutral", show_dot=False, parent=self._video_card)
         self._video_card.header_layout.addWidget(self._preset_badge)
@@ -226,41 +231,27 @@ class HomePage(QWidget):
         row1.setSpacing(10)
 
         res_col = QVBoxLayout()
-        res_col.setSpacing(4)
+        res_col.setSpacing(2)
         self._res_label = QLabel("", self._video_card)
         self._res_label.setObjectName("RowDesc")
         res_col.addWidget(self._res_label)
 
         self._res_combo = ComboBox(self._video_card)
         self._res_combo.addItems(RESOLUTION_OPTIONS)
-        self._res_combo.setFixedHeight(30)
+        self._res_combo.setFixedHeight(28)
         self._res_combo.currentTextChanged.connect(self._on_manual_param_changed)
         res_col.addWidget(self._res_combo)
         row1.addLayout(res_col, 1)
 
         pos_col = QVBoxLayout()
-        pos_col.setSpacing(4)
-        pos_hdr = QHBoxLayout()
-        pos_hdr.setContentsMargins(0, 0, 0, 0)
-        pos_hdr.setSpacing(4)
+        pos_col.setSpacing(2)
         self._pos_label = QLabel("", self._video_card)
         self._pos_label.setObjectName("RowDesc")
-        pos_hdr.addWidget(self._pos_label, 0, Qt.AlignVCenter)
-        pos_hdr.addStretch(1)
-
-        self._reset_geo_btn = TransparentToolButton(FluentIcon.ROTATE, self._video_card)
-        self._reset_geo_btn.setFixedSize(18, 18)
-        self._reset_geo_btn.setIconSize(QSize(11, 11))
-        self._reset_geo_btn.setFocusPolicy(Qt.NoFocus)
-        self._reset_geo_btn.setCursor(Qt.PointingHandCursor)
-        self._reset_geo_btn.setVisible(False)
-        self._reset_geo_btn.clicked.connect(self.reset_window_geometry_requested.emit)
-        pos_hdr.addWidget(self._reset_geo_btn, 0, Qt.AlignVCenter)
-        pos_col.addLayout(pos_hdr)
+        pos_col.addWidget(self._pos_label)
 
         self._pos_chips = ChoiceChipGroup(chip_style="pill", equal_stretch=True, spacing=4, parent=self._video_card)
         for pos_key in POSITION_OPTIONS:
-            self._pos_chips.add_option(pos_key, pos_key, min_height=30)
+            self._pos_chips.add_option(pos_key, pos_key, min_height=28)
         self._pos_chips.selection_changed.connect(self._on_position_changed)
         pos_col.addWidget(self._pos_chips)
         row1.addLayout(pos_col, 1)
@@ -269,7 +260,7 @@ class HomePage(QWidget):
 
         # Row 2: Max FPS (6 compact pills)
         fps_col = QVBoxLayout()
-        fps_col.setSpacing(4)
+        fps_col.setSpacing(2)
         self._fps_label = QLabel("", self._video_card)
         self._fps_label.setObjectName("RowDesc")
         fps_col.addWidget(self._fps_label)
@@ -277,29 +268,29 @@ class HomePage(QWidget):
         self._fps_chips = ChoiceChipGroup(chip_style="pill", equal_stretch=True, spacing=4, parent=self._video_card)
         for fps_opt in reversed(FPS_OPTIONS):
             short = fps_opt.replace(" fps", "")
-            self._fps_chips.add_option(fps_opt, short, min_height=28)
+            self._fps_chips.add_option(fps_opt, short, min_height=26)
         self._fps_chips.selection_changed.connect(self._on_manual_param_changed)
         fps_col.addWidget(self._fps_chips)
         self._video_card.body_layout.addLayout(fps_col)
 
         # Row 3: Video Codec (3 compact two-line cards)
         codec_col = QVBoxLayout()
-        codec_col.setSpacing(4)
+        codec_col.setSpacing(2)
         self._codec_label = QLabel("", self._video_card)
         self._codec_label.setObjectName("RowDesc")
         codec_col.addWidget(self._codec_label)
 
         self._codec_chips = ChoiceChipGroup(chip_style="card", equal_stretch=True, spacing=6, parent=self._video_card)
-        self._codec_chips.add_option(CODEC_H265, "", min_height=44)
-        self._codec_chips.add_option(CODEC_H264, "", min_height=44)
-        self._codec_chips.add_option(CODEC_AV1, "", min_height=44)
+        self._codec_chips.add_option(CODEC_H265, "", min_height=38)
+        self._codec_chips.add_option(CODEC_H264, "", min_height=38)
+        self._codec_chips.add_option(CODEC_AV1, "", min_height=38)
         self._codec_chips.selection_changed.connect(self._on_codec_changed)
         codec_col.addWidget(self._codec_chips)
         self._video_card.body_layout.addLayout(codec_col)
 
         # Row 4: Bitrate slider + monospace pill + clean 4M / 100M endpoints
         bit_col = QVBoxLayout()
-        bit_col.setSpacing(4)
+        bit_col.setSpacing(2)
 
         bit_hdr = QHBoxLayout()
         bit_hdr.setContentsMargins(0, 0, 0, 0)
@@ -330,15 +321,21 @@ class HomePage(QWidget):
         bit_col.addLayout(ends_row)
 
         self._video_card.body_layout.addLayout(bit_col)
+        self._video_card.body_layout.addWidget(HairlineDivider(self._video_card))
+
+        # Row 5: Smooth Video Pacing (--video-buffer=40 + SDL_RENDER_VSYNC=1)
+        self._sw_smooth_pacing = SwitchSettingRow(checked=False, parent=self._video_card)
+        self._sw_smooth_pacing.toggled.connect(self._on_behavior_changed)
+        self._video_card.body_layout.addWidget(self._sw_smooth_pacing)
         self._video_card.body_layout.addStretch(1)
 
         target_layout.addWidget(self._video_card, 1)
 
     def _build_controls_card(self, parent: QWidget, target_layout: QVBoxLayout) -> None:
         self._controls_card = AppleCard("", FluentIcon.SETTING, compact=True, parent=parent)
-        self._controls_card._outer.setContentsMargins(14, 8, 14, 8)
-        self._controls_card._outer.setSpacing(5)
-        self._controls_card.body_layout.setSpacing(3)
+        self._controls_card._outer.setContentsMargins(14, 6, 14, 6)
+        self._controls_card._outer.setSpacing(3)
+        self._controls_card.body_layout.setSpacing(2)
 
         self._sw_borderless = SwitchSettingRow(checked=True, parent=self._controls_card)
         self._sw_borderless.toggled.connect(self._on_behavior_changed)
@@ -358,14 +355,30 @@ class HomePage(QWidget):
         self._sw_altsnap = SwitchSettingRow(checked=True, parent=self._controls_card)
         self._sw_altsnap.toggled.connect(self._on_altsnap_switch_toggled)
         self._controls_card.body_layout.addWidget(self._sw_altsnap)
+        self._controls_card.body_layout.addWidget(HairlineDivider(self._controls_card))
+
+        # Row 5: Remember Mirror Window Geometry + inline compact Reset button (works in BOTH bordered & borderless)
+        self._sw_remember_geo = SwitchSettingRow(checked=True, parent=self._controls_card)
+        self._sw_remember_geo._top_layout.setSpacing(6)
+        self._sw_remember_geo.toggled.connect(self._on_behavior_changed)
+
+        self._reset_geo_btn = PushButton(FluentIcon.ROTATE, "", self._sw_remember_geo)
+        self._reset_geo_btn.setObjectName("MicroResetBtn")
+        self._reset_geo_btn.setFixedHeight(22)
+        self._reset_geo_btn.setIconSize(QSize(10, 10))
+        self._reset_geo_btn.setFocusPolicy(Qt.NoFocus)
+        self._reset_geo_btn.setCursor(Qt.PointingHandCursor)
+        self._reset_geo_btn.clicked.connect(self.reset_window_geometry_requested.emit)
+        self._sw_remember_geo.insert_before_switch(self._reset_geo_btn)
+        self._controls_card.body_layout.addWidget(self._sw_remember_geo)
 
         target_layout.addWidget(self._controls_card)
 
     def _build_corners_card(self, parent: QWidget, target_layout: QVBoxLayout) -> None:
         self._corners_card = AppleCard("", FluentIcon.TILES, compact=True, parent=parent)
-        self._corners_card._outer.setContentsMargins(14, 8, 14, 8)
-        self._corners_card._outer.setSpacing(5)
-        self._corners_card.body_layout.setSpacing(4)
+        self._corners_card._outer.setContentsMargins(14, 6, 14, 6)
+        self._corners_card._outer.setSpacing(3)
+        self._corners_card.body_layout.setSpacing(2)
 
         self._corner_radius_pill = StatusPill("24 px", tone="blue", show_dot=False, parent=self._corners_card)
         self._corners_card.header_layout.addWidget(self._corner_radius_pill)
@@ -419,10 +432,10 @@ class HomePage(QWidget):
         self._footer = QFrame(self)
         self._footer.setObjectName("StickyActionBar")
         self._footer.setAttribute(Qt.WA_StyledBackground, True)
-        self._footer.setFixedHeight(56)
+        self._footer.setFixedHeight(50)
 
         row = QHBoxLayout(self._footer)
-        row.setContentsMargins(16, 8, 16, 8)
+        row.setContentsMargins(16, 6, 16, 6)
         row.setSpacing(12)
 
         self._dock_dot = StatusDot("neutral", size=8, parent=self._footer)
@@ -442,12 +455,12 @@ class HomePage(QWidget):
         row.addLayout(info_col, 1)
 
         self._start_btn = ApplePrimaryButton(FluentIcon.PLAY_SOLID, "", danger=False, parent=self._footer)
-        self._start_btn.setFixedSize(152, 36)
+        self._start_btn.setFixedSize(152, 34)
         self._start_btn.clicked.connect(self.start_mirror_requested.emit)
         row.addWidget(self._start_btn, 0, Qt.AlignVCenter)
 
         self._stop_btn = ApplePrimaryButton(None, "", danger=True, stop_icon=True, parent=self._footer)
-        self._stop_btn.setFixedSize(152, 36)
+        self._stop_btn.setFixedSize(152, 34)
         self._stop_btn.setVisible(False)
         self._stop_btn.clicked.connect(self.stop_mirror_requested.emit)
         row.addWidget(self._stop_btn, 0, Qt.AlignVCenter)
@@ -476,6 +489,8 @@ class HomePage(QWidget):
                 config.altsnap_enabled and self._altsnap_available,
                 block_signals=True,
             )
+            self._sw_remember_geo.set_checked(config.remember_window_geometry, block_signals=True)
+            self._sw_smooth_pacing.set_checked(config.smooth_video_pacing, block_signals=True)
 
             self._sw_rounded.blockSignals(True)
             self._sw_rounded.setChecked(config.rounded_corners)
@@ -496,10 +511,41 @@ class HomePage(QWidget):
         self._update_footer_summary()
 
     def sync_window_geometry_indicator(self) -> None:
-        show_reset = bool(
-            self._config.remember_window_geometry and self._config.has_saved_mirror_geometry()
-        )
-        self._reset_geo_btn.setVisible(show_reset)
+        t = self._i18n.t
+        cfg = self._config
+        has_saved = cfg.has_saved_mirror_geometry()
+        has_size = cfg.mirror_window_width is not None and cfg.mirror_window_height is not None
+        has_pos = cfg.mirror_window_x is not None and cfg.mirror_window_y is not None
+
+        if has_size:
+            compact_desc = t("window_geo_saved_compact", w=cfg.mirror_window_width, h=cfg.mirror_window_height)
+        else:
+            compact_desc = t("sw_remember_geo_desc")
+
+        if has_size and has_pos:
+            full_status = t(
+                "window_geo_saved_status",
+                w=cfg.mirror_window_width,
+                h=cfg.mirror_window_height,
+                x=cfg.mirror_window_x,
+                y=cfg.mirror_window_y,
+            )
+        elif has_size:
+            full_status = t(
+                "window_geo_saved_size_only",
+                w=cfg.mirror_window_width,
+                h=cfg.mirror_window_height,
+            )
+        else:
+            full_status = t("window_geo_default_status")
+
+        self._sw_remember_geo.set_texts(t("sw_remember_geo"), compact_desc)
+        tip = t("home_reset_geo_tooltip", status=full_status)
+        self._sw_remember_geo.setToolTip(tip)
+        self._reset_geo_btn.setText(t("btn_reset_window_geo"))
+        self._reset_geo_btn.setToolTip(tip)
+        can_reset = has_saved or cfg.window_position != "center"
+        self._reset_geo_btn.setEnabled(can_reset)
 
     def set_altsnap_available(self, available: bool) -> None:
         self._altsnap_available = available
@@ -547,11 +593,30 @@ class HomePage(QWidget):
         else:
             self._refresh_preset_highlight()
 
-    def set_mirroring_state(self, running: bool, live_fps: float | None = None) -> None:
+    def set_mirroring_state(
+        self,
+        running: bool,
+        live_fps: float | None = None,
+        *,
+        print_fps_enabled: bool | None = None,
+    ) -> None:
         self._is_mirroring = running
+        if not running:
+            self._last_live_fps = None
+            self._session_print_fps = bool(self._config.print_fps)
+        else:
+            if print_fps_enabled is not None:
+                self._session_print_fps = bool(print_fps_enabled)
+            if live_fps is not None:
+                self._last_live_fps = float(live_fps)
         self._start_btn.setVisible(not running)
         self._stop_btn.setVisible(running)
-        self._update_footer_summary(live_fps=live_fps)
+        self._update_footer_summary(live_fps=self._last_live_fps)
+
+    def sync_print_fps_state(self, enabled: bool) -> None:
+        if not self._is_mirroring:
+            self._session_print_fps = bool(enabled)
+        self._update_footer_summary(live_fps=self._last_live_fps)
 
     def current_device(self) -> DeviceInfo | None:
         for dev in self._devices:
@@ -573,9 +638,10 @@ class HomePage(QWidget):
 
         self._video_card.set_title(t("video_card_title"))
         self._res_label.setText(t("lbl_resolution"))
+        res_tip = t("lbl_resolution_tooltip")
+        self._res_label.setToolTip(res_tip)
+        self._res_combo.setToolTip(res_tip)
         self._pos_label.setText(t("lbl_position"))
-        self._reset_geo_btn.setToolTip(t("home_reset_geo_tooltip"))
-        self.sync_window_geometry_indicator()
         self._pos_chips.set_option_text("center", t("pos_center"))
         self._pos_chips.set_option_text("top-left", t("pos_top_left"))
         self._pos_chips.set_option_text("top-right", t("pos_top_right"))
@@ -588,6 +654,10 @@ class HomePage(QWidget):
         if av1_btn is not None:
             av1_btn.setToolTip(t("av1_warning_text"))
         self._bitrate_label.setText(t("lbl_bitrate"))
+        self._sw_smooth_pacing.set_texts(t("sw_smooth_pacing"), t("sw_smooth_pacing_desc"))
+        pacing_tip = t("sw_smooth_pacing_tooltip")
+        self._sw_smooth_pacing.setToolTip(pacing_tip)
+        self._sw_smooth_pacing.switch.setToolTip(pacing_tip)
 
         self._controls_card.set_title(t("behavior_card_title"))
         self._sw_borderless.set_texts(t("sw_borderless"), t("sw_borderless_desc"))
@@ -597,6 +667,7 @@ class HomePage(QWidget):
         self._sw_screen_off.switch.setToolTip(screen_off_tip)
         self._sw_stay_awake.set_texts(t("sw_stay_awake"), t("sw_stay_awake_desc"))
         self._update_altsnap_copy()
+        self.sync_window_geometry_indicator()
 
         self._corners_card.set_title(t("sw_rounded_corners"))
         self._corner_style_chips.set_option_text("custom", t("corner_style_custom"))
@@ -811,7 +882,13 @@ class HomePage(QWidget):
 
         if self._is_mirroring:
             self._dock_dot.set_tone("emerald")
-            fps_tag = f" · {live_fps:.0f} FPS" if live_fps is not None else ""
+            eff_fps = live_fps if live_fps is not None else self._last_live_fps
+            fps_tag = ""
+            if self._session_print_fps and eff_fps is not None:
+                if eff_fps <= 0.05:
+                    fps_tag = f" · {self._i18n.t('fps_static_footer')}"
+                else:
+                    fps_tag = f" · {eff_fps:.0f} FPS"
             dev_name = dev.friendly_model if dev else self._i18n.t("status_mirroring_badge")
             self._footer_summary_label.setText(f"{dev_name} · {profile}{fps_tag}")
         elif dev is not None:
@@ -881,8 +958,11 @@ class HomePage(QWidget):
         self._config.borderless = self._sw_borderless.is_checked()
         self._config.screen_off = self._sw_screen_off.is_checked()
         self._config.stay_awake = self._sw_stay_awake.is_checked()
+        self._config.remember_window_geometry = self._sw_remember_geo.is_checked()
+        self._config.smooth_video_pacing = self._sw_smooth_pacing.is_checked()
         self._config.user_has_custom_settings = True
         self._sync_corner_enabled_state(animate=True)
+        self.sync_window_geometry_indicator()
         if not was_screen_off and self._config.screen_off:
             self.screen_off_enabled_notice.emit()
         self.params_changed.emit()

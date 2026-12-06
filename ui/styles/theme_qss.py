@@ -90,7 +90,7 @@ LIGHT_PALETTE = ThemePalette(
     card_border="rgba(15, 23, 42, 0.08)",
     well_bg="rgba(255, 255, 255, 0.52)",
     well_border="rgba(15, 23, 42, 0.06)",
-    divider="rgba(15, 23, 42, 0.065)",
+    divider="rgba(15, 23, 42, 0.06)",
     text_primary="#0F172A",
     text_secondary="#475569",
     text_tertiary="#7C8798",
@@ -146,7 +146,7 @@ DARK_PALETTE = ThemePalette(
     card_border="rgba(255, 255, 255, 0.11)",
     well_bg="rgba(0, 0, 0, 0.20)",
     well_border="rgba(255, 255, 255, 0.08)",
-    divider="rgba(255, 255, 255, 0.075)",
+    divider="rgba(255, 255, 255, 0.055)",
     text_primary="#F5F7FA",
     text_secondary="#A1AAB8",
     text_tertiary="#737C8C",
@@ -579,6 +579,33 @@ def build_app_qss(
         color: {p.text_tertiary};
     }}
 
+    /* Compact inline micro reset button (e.g. next to Remember Window Geometry switch) */
+    PushButton#MicroResetBtn,
+    QPushButton#MicroResetBtn {{
+        background-color: {p.chip_bg};
+        border: 1px solid {p.chip_border};
+        border-radius: 6px;
+        color: {p.text_secondary};
+        font-family: {FONT_SANS};
+        font-size: 11px;
+        font-weight: 600;
+        padding: 0px 6px;
+        min-height: 20px;
+        min-width: 0px;
+        outline: none;
+    }}
+    PushButton#MicroResetBtn:hover,
+    QPushButton#MicroResetBtn:hover {{
+        background-color: {p.chip_hover};
+        color: {p.text_primary};
+    }}
+    PushButton#MicroResetBtn:disabled,
+    QPushButton#MicroResetBtn:disabled {{
+        background-color: transparent;
+        border-color: {p.divider};
+        color: {p.text_tertiary};
+    }}
+
     /* Monospace frosted log console */
     QPlainTextEdit#LogConsole {{
         background-color: {p.console_bg};
@@ -587,8 +614,79 @@ def build_app_qss(
         color: {p.console_text};
         font-family: {FONT_MONO};
         font-size: 12px;
-        padding: 10px;
+        padding: 10px 6px 10px 10px;
         selection-background-color: {p.accent};
         selection-color: #FFFFFF;
+    }}
+
+    /* Modern minimal 6px pill scrollbars across LogConsole and all scroll areas */
+    QAbstractScrollArea::corner {{
+        background: transparent;
+        border: none;
+    }}
+    QScrollBar:vertical {{
+        background: transparent;
+        border: none;
+        width: 8px;
+        margin: 4px 1px 4px 1px;
+    }}
+    QScrollBar::handle:vertical {{
+        background: {"rgba(255, 255, 255, 0.18)" if p.is_dark else "rgba(15, 23, 42, 0.18)"};
+        border: none;
+        border-radius: 3px;
+        min-height: 28px;
+    }}
+    QScrollBar::handle:vertical:hover {{
+        background: {"rgba(255, 255, 255, 0.34)" if p.is_dark else "rgba(15, 23, 42, 0.34)"};
+    }}
+    QScrollBar::handle:vertical:pressed {{
+        background: {"rgba(255, 255, 255, 0.46)" if p.is_dark else "rgba(15, 23, 42, 0.46)"};
+    }}
+    QScrollBar::add-line:vertical,
+    QScrollBar::sub-line:vertical {{
+        height: 0px;
+        width: 0px;
+        background: transparent;
+        border: none;
+    }}
+    QScrollBar::up-arrow:vertical,
+    QScrollBar::down-arrow:vertical,
+    QScrollBar::add-page:vertical,
+    QScrollBar::sub-page:vertical {{
+        background: transparent;
+        border: none;
+    }}
+
+    QScrollBar:horizontal {{
+        background: transparent;
+        border: none;
+        height: 8px;
+        margin: 1px 4px 1px 4px;
+    }}
+    QScrollBar::handle:horizontal {{
+        background: {"rgba(255, 255, 255, 0.18)" if p.is_dark else "rgba(15, 23, 42, 0.18)"};
+        border: none;
+        border-radius: 3px;
+        min-width: 28px;
+    }}
+    QScrollBar::handle:horizontal:hover {{
+        background: {"rgba(255, 255, 255, 0.34)" if p.is_dark else "rgba(15, 23, 42, 0.34)"};
+    }}
+    QScrollBar::handle:horizontal:pressed {{
+        background: {"rgba(255, 255, 255, 0.46)" if p.is_dark else "rgba(15, 23, 42, 0.46)"};
+    }}
+    QScrollBar::add-line:horizontal,
+    QScrollBar::sub-line:horizontal {{
+        width: 0px;
+        height: 0px;
+        background: transparent;
+        border: none;
+    }}
+    QScrollBar::left-arrow:horizontal,
+    QScrollBar::right-arrow:horizontal,
+    QScrollBar::add-page:horizontal,
+    QScrollBar::sub-page:horizontal {{
+        background: transparent;
+        border: none;
     }}
     """

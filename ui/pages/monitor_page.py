@@ -118,6 +118,7 @@ class MonitorPage(QWidget):
         self._console.setReadOnly(True)
         self._console.setMaximumBlockCount(MAX_LOG_BUFFER)
         self._console.setLineWrapMode(QPlainTextEdit.WidgetWidth)
+        self._console.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self._console_card.body_layout.addWidget(self._console, 1)
 
         root.addWidget(self._console_card, 1)
@@ -215,8 +216,11 @@ class MonitorPage(QWidget):
         else:
             self._status_tile.set_data(t("metric_status"), t("status_idle"), self._active_device or "--")
 
-        if self._is_running and self._last_fps is not None:
-            self._fps_tile.set_data(t("metric_fps"), f"{self._last_fps:.1f} fps", t("fps_monitoring_hint"))
+        if self._is_running and self._print_fps_enabled and self._last_fps is not None:
+            if self._last_fps <= 0.05:
+                self._fps_tile.set_data(t("metric_fps"), "0.0 fps", t("fps_static_hint"))
+            else:
+                self._fps_tile.set_data(t("metric_fps"), f"{self._last_fps:.1f} fps", t("fps_monitoring_hint"))
         elif self._is_running and self._print_fps_enabled:
             self._fps_tile.set_data(t("metric_fps"), "--", t("fps_waiting_hint"))
         elif self._print_fps_enabled:

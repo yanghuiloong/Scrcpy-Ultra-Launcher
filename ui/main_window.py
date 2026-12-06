@@ -1,7 +1,7 @@
 """Bento Control Center MainWindow built on qframelesswindow FramelessWindow.
 
 Features:
-- Compact sidebar-free companion window (default 780x580, min 740x550)
+- Compact sidebar-free companion window (default 780x530, min 740x520)
 - Integrated 48px frosted top header bar with centered Apple segmented capsule navigation
 - Real Windows Acrylic / Mica / Solid material engine synced live with Light/Dark theme
 - Full preservation of all async core/ services (ADB recovery, hotplug, wireless,
@@ -66,7 +66,13 @@ from core.config import AppConfig, ConfigManager, codec_to_cli, normalize_wirele
 from core.hardware_advisor import SCENE_PRESETS, HardwareAdvisor, SmartRecommendation
 from core.i18n import I18n
 from core.paths import AppPaths
-from core.scrcpy_runner import LaunchSpec, ScrcpyWorker, build_scrcpy_command
+from core.scrcpy_runner import (
+    LaunchSpec,
+    ScrcpyWorker,
+    build_scrcpy_command,
+    build_scrcpy_env_overrides,
+    extract_resolution_max_size,
+)
 from core.window_rounder import WindowRounder, clamp_mirror_rect_to_monitors, is_win11_or_newer
 from ui.components.tutorial_dialog import TutorialDialog
 from ui.pages.home_page import HomePage
@@ -581,8 +587,8 @@ class MainWindow(FramelessWindow):
 
     def _setup_shell(self) -> None:
         self.setWindowTitle(self._i18n.t("app_title"))
-        self.resize(780, 580)
-        self.setMinimumSize(740, 550)
+        self.resize(780, 530)
+        self.setMinimumSize(740, 520)
 
         # Keep WA_TranslucentBackground=True & autoFillBackground=False IMMUTABLE for the entire
         # lifetime of MainWindow (never toggled at runtime; solid mode simply paints alpha=255 in paintEvent).
@@ -655,7 +661,7 @@ class MainWindow(FramelessWindow):
         """Restore remembered launcher window size & position safely onto connected screens."""
         cfg = self._config
         w = cfg.launcher_window_width if cfg.launcher_window_width is not None else 780
-        h = cfg.launcher_window_height if cfg.launcher_window_height is not None else 580
+        h = cfg.launcher_window_height if cfg.launcher_window_height is not None else 530
         w = max(self.minimumWidth(), int(w))
         h = max(self.minimumHeight(), int(h))
 
@@ -749,8 +755,6 @@ class MainWindow(FramelessWindow):
     def _sync_window_geometry_ui(self) -> None:
         if hasattr(self, "_home_page"):
             self._home_page.sync_window_geometry_indicator()
-        if hasattr(self, "_settings_page"):
-            self._settings_page.refresh_window_geometry_status()
 
     def _reset_mirror_window_geometry(self) -> None:
         """Clear saved mirror window size/position, reset preset to center, and notify user."""
@@ -759,7 +763,6 @@ class MainWindow(FramelessWindow):
         self._config.user_has_custom_settings = True
         self._config_manager.save(self._config)
         self._home_page.apply_config_to_ui(self._config)
-        self._settings_page.refresh_window_geometry_status()
         self._toast_success(self._i18n.t("toast_window_geo_reset"))
 
     def _persist_remembered_geometries(self) -> None:
@@ -942,7 +945,6 @@ class MainWindow(FramelessWindow):
         )
         self._settings_page.language_changed.connect(self._on_language_changed)
         self._settings_page.runtime_pref_changed.connect(self._on_config_mutated)
-        self._settings_page.reset_window_geometry_requested.connect(self._reset_mirror_window_geometry)
         self._settings_page.rescan_engine_requested.connect(lambda: self._run_engine_check(notify=True))
 
         self.switch_page("home")
@@ -1361,6 +1363,7 @@ class MainWindow(FramelessWindow):
     def _on_config_mutated(self) -> None:
         self._config.user_has_custom_settings = True
         self._monitor_page.set_print_fps_enabled(self._config.print_fps)
+        self._home_page.sync_print_fps_state(self._config.print_fps)
         self._sync_window_geometry_ui()
         self._config_manager.save(self._config)
 
@@ -1577,9 +1580,16 @@ class MainWindow(FramelessWindow):
             screen_width=screen_width,
             restore_rect=restore_rect,
         )
+        env_overrides = tuple(sorted(build_scrcpy_env_overrides(self._config).items()))
         codec_cli = codec_to_cli(self._config.codec)
         codec_short = codec_cli.upper()
+        max_size = extract_resolution_max_size(self._config.resolution)
+        res_detail = f"{self._config.resolution} (-m {max_size})" if max_size is not None else "Native (无 -m)"
+        pacing_detail = " · 防抖缓冲 40ms + VSync" if self._config.smooth_video_pacing else ""
         profile_summary = f"{self._config.resolution} · {self._config.fps} · {codec_short} · {self._config.bitrate}M"
+        params_log_line = (
+            f"{res_detail} · {self._config.fps} · {codec_short} · {self._config.bitrate}M{pacing_detail}"
+        )
         display_name = dev.display_name(t("device_wireless_suffix"))
 
         spec = LaunchSpec(
@@ -1591,12 +1601,16 @@ class MainWindow(FramelessWindow):
             profile_summary=profile_summary,
             adb_exe=self._paths.locate_adb(),
             codec_cli=codec_cli,
+            env_overrides=env_overrides,
             retry_log_message=t("log_handshake_auto_retry"),
         )
 
         self._log("=" * 52)
         self._log(f"[Device] {display_name}")
-        self._log(f"[Params] {profile_summary}")
+        self._log(f"[Params] {params_log_line}")
+        if env_overrides:
+            env_str = " ".join(f"{k}={v}" for k, v in env_overrides)
+            self._log(f"[Env] {env_str}")
         self._log(f"[Command] {' '.join(command)}")
         self._log("=" * 52)
 
@@ -1667,7 +1681,7 @@ class MainWindow(FramelessWindow):
             # Bordered mode: 100% pure native Windows scrcpy window (zero SetWindowRgn/overlays),
             # with read-only client-area geometry tracking so last position & size are still remembered.
             self._window_rounder.track_geometry_only(pid)
-        self._home_page.set_mirroring_state(True)
+        self._home_page.set_mirroring_state(True, print_fps_enabled=self._config.print_fps)
         self._monitor_page.set_session_state(
             running=True,
             device_name=spec.device_display_name,
