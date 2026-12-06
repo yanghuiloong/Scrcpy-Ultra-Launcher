@@ -153,15 +153,20 @@ class MonitorPage(QWidget):
         else:
             sb.setValue(saved_scroll)
 
+    def set_print_fps_enabled(self, enabled: bool) -> None:
+        self._print_fps_enabled = bool(enabled)
+        self._refresh_metrics()
+
     def set_session_state(
         self,
         running: bool,
         device_name: str = "",
         profile_summary: str = "",
-        print_fps_enabled: bool = False,
+        print_fps_enabled: bool | None = None,
     ) -> None:
         self._is_running = running
-        self._print_fps_enabled = print_fps_enabled
+        if print_fps_enabled is not None:
+            self._print_fps_enabled = bool(print_fps_enabled)
         if device_name:
             self._active_device = device_name
         if profile_summary:
@@ -210,10 +215,12 @@ class MonitorPage(QWidget):
         else:
             self._status_tile.set_data(t("metric_status"), t("status_idle"), self._active_device or "--")
 
-        if self._last_fps is not None:
-            self._fps_tile.set_data(t("metric_fps"), f"{self._last_fps:.1f} fps", "--print-fps")
+        if self._is_running and self._last_fps is not None:
+            self._fps_tile.set_data(t("metric_fps"), f"{self._last_fps:.1f} fps", t("fps_monitoring_hint"))
         elif self._is_running and self._print_fps_enabled:
             self._fps_tile.set_data(t("metric_fps"), "--", t("fps_waiting_hint"))
+        elif self._print_fps_enabled:
+            self._fps_tile.set_data(t("metric_fps"), "--", t("fps_ready_idle_hint"))
         else:
             self._fps_tile.set_data(t("metric_fps"), "--", t("fps_disabled_hint"))
 

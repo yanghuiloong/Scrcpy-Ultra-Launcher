@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from qfluentwidgets import FluentIcon, SmoothScrollArea, TransparentToolButton
+from qfluentwidgets import FluentIcon, PushButton, SmoothScrollArea, TransparentToolButton
 
 from core.config import AppConfig
 from core.hardware_advisor import PCInfo
@@ -35,6 +35,7 @@ class SettingsPage(QWidget):
     material_changed = Signal(str)  # acrylic | mica | solid
     language_changed = Signal(str)  # zh | en
     runtime_pref_changed = Signal()
+    reset_window_geometry_requested = Signal()
     rescan_engine_requested = Signal()
 
     def __init__(
@@ -80,15 +81,18 @@ class SettingsPage(QWidget):
         content.setObjectName("ScrollContent")
         content.setAutoFillBackground(False)
         grid = QHBoxLayout(content)
-        grid.setContentsMargins(16, 12, 16, 14)
+        grid.setContentsMargins(16, 10, 16, 10)
         grid.setSpacing(12)
 
         # Left column (52%): Appearance & Material + Runtime Behavior
         left_col = QVBoxLayout()
         left_col.setContentsMargins(0, 0, 0, 0)
-        left_col.setSpacing(10)
+        left_col.setSpacing(8)
 
         self._appearance_card = AppleCard("", FluentIcon.BRUSH, compact=True, parent=content)
+        self._appearance_card._outer.setContentsMargins(14, 9, 14, 9)
+        self._appearance_card._outer.setSpacing(5)
+        self._appearance_card.body_layout.setSpacing(5)
 
         # Theme mode
         self._theme_title = QLabel("", self._appearance_card)
@@ -141,6 +145,9 @@ class SettingsPage(QWidget):
 
         # Runtime & Monitoring behavior (relocated from Home for zero-scroll Home!)
         self._runtime_card = AppleCard("", FluentIcon.SETTING, compact=True, parent=content)
+        self._runtime_card._outer.setContentsMargins(14, 9, 14, 9)
+        self._runtime_card._outer.setSpacing(5)
+        self._runtime_card.body_layout.setSpacing(4)
 
         self._sw_show_log = SwitchSettingRow(checked=True, parent=self._runtime_card)
         self._sw_show_log.toggled.connect(self._on_runtime_toggled)
@@ -155,6 +162,27 @@ class SettingsPage(QWidget):
         self._sw_auto_exit = SwitchSettingRow(checked=False, parent=self._runtime_card)
         self._sw_auto_exit.toggled.connect(self._on_runtime_toggled)
         self._runtime_card.body_layout.addWidget(self._sw_auto_exit)
+        self._runtime_card.body_layout.addWidget(HairlineDivider(self._runtime_card))
+
+        self._sw_remember_geo = SwitchSettingRow(checked=True, parent=self._runtime_card)
+        self._sw_remember_geo.toggled.connect(self._on_runtime_toggled)
+        self._runtime_card.body_layout.addWidget(self._sw_remember_geo)
+
+        geo_action_row = QHBoxLayout()
+        geo_action_row.setContentsMargins(0, 0, 0, 0)
+        geo_action_row.setSpacing(8)
+
+        self._geo_status_label = QLabel("", self._runtime_card)
+        self._geo_status_label.setObjectName("MutedCaption")
+        self._geo_status_label.setWordWrap(True)
+        geo_action_row.addWidget(self._geo_status_label, 1, Qt.AlignVCenter)
+
+        self._reset_geo_btn = PushButton(FluentIcon.ROTATE, "", self._runtime_card)
+        self._reset_geo_btn.setFixedHeight(26)
+        self._reset_geo_btn.setFocusPolicy(Qt.NoFocus)
+        self._reset_geo_btn.clicked.connect(self.reset_window_geometry_requested.emit)
+        geo_action_row.addWidget(self._reset_geo_btn, 0, Qt.AlignVCenter)
+        self._runtime_card.body_layout.addLayout(geo_action_row)
 
         left_col.addWidget(self._runtime_card)
         left_col.addStretch(1)
@@ -163,7 +191,7 @@ class SettingsPage(QWidget):
         # Right column (48%): Core Engine Read-Only Status + Hardware & About
         right_col = QVBoxLayout()
         right_col.setContentsMargins(0, 0, 0, 0)
-        right_col.setSpacing(10)
+        right_col.setSpacing(8)
 
         self._engine_card = AppleCard("", FluentIcon.DEVELOPER_TOOLS, compact=True, parent=content)
         self._rescan_btn = TransparentToolButton(FluentIcon.SYNC, self._engine_card)
@@ -265,8 +293,38 @@ class SettingsPage(QWidget):
             self._sw_show_log.set_checked(config.show_log_on_start, block_signals=True)
             self._sw_print_fps.set_checked(config.print_fps, block_signals=True)
             self._sw_auto_exit.set_checked(config.auto_exit_on_close, block_signals=True)
+            self._sw_remember_geo.set_checked(config.remember_window_geometry, block_signals=True)
         finally:
             self._syncing_ui = False
+        self.refresh_window_geometry_status()
+
+    def refresh_window_geometry_status(self) -> None:
+        t = self._i18n.t
+        cfg = self._config
+        has_saved = cfg.has_saved_mirror_geometry()
+        has_size = cfg.mirror_window_width is not None and cfg.mirror_window_height is not None
+        has_pos = cfg.mirror_window_x is not None and cfg.mirror_window_y is not None
+
+        if has_size and has_pos:
+            status_text = t(
+                "window_geo_saved_status",
+                w=cfg.mirror_window_width,
+                h=cfg.mirror_window_height,
+                x=cfg.mirror_window_x,
+                y=cfg.mirror_window_y,
+            )
+        elif has_size:
+            status_text = t(
+                "window_geo_saved_size_only",
+                w=cfg.mirror_window_width,
+                h=cfg.mirror_window_height,
+            )
+        else:
+            status_text = t("window_geo_default_status")
+
+        self._geo_status_label.setText(status_text)
+        can_reset = has_saved or cfg.window_position != "center"
+        self._reset_geo_btn.setEnabled(can_reset)
 
     def set_engine_status(
         self,
@@ -315,6 +373,9 @@ class SettingsPage(QWidget):
         self._sw_show_log.set_texts(t("sw_show_log"), t("sw_show_log_desc"))
         self._sw_print_fps.set_texts(t("sw_print_fps"), t("sw_print_fps_desc"))
         self._sw_auto_exit.set_texts(t("sw_auto_exit"), t("sw_auto_exit_desc"))
+        self._sw_remember_geo.set_texts(t("sw_remember_geo"), t("sw_remember_geo_desc"))
+        self._reset_geo_btn.setText(t("btn_reset_window_geo"))
+        self.refresh_window_geometry_status()
 
         self._engine_card.set_title(t("engine_card_title"))
         self._rescan_btn.setToolTip(t("engine_btn_rescan"))
@@ -363,4 +424,6 @@ class SettingsPage(QWidget):
         self._config.show_log_on_start = self._sw_show_log.is_checked()
         self._config.print_fps = self._sw_print_fps.is_checked()
         self._config.auto_exit_on_close = self._sw_auto_exit.is_checked()
+        self._config.remember_window_geometry = self._sw_remember_geo.is_checked()
+        self.refresh_window_geometry_status()
         self.runtime_pref_changed.emit()

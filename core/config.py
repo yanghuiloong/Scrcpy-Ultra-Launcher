@@ -218,6 +218,7 @@ class AppConfig:
     wireless_history: list[dict[str, str]] = field(default_factory=list)
 
     # Remembered mirror window geometry (physical client-area px matching scrcpy CLI flags)
+    remember_window_geometry: bool = True
     mirror_window_x: int | None = None
     mirror_window_y: int | None = None
     mirror_window_width: int | None = None
@@ -236,6 +237,25 @@ class AppConfig:
     log_auto_scroll: bool = True
     show_tutorial: bool = True
     user_has_custom_settings: bool = False
+
+    def has_saved_mirror_geometry(self) -> bool:
+        """Return True if any remembered mirror window position or size is stored."""
+        return any(
+            v is not None
+            for v in (
+                self.mirror_window_x,
+                self.mirror_window_y,
+                self.mirror_window_width,
+                self.mirror_window_height,
+            )
+        )
+
+    def clear_mirror_geometry(self) -> None:
+        """Clear all remembered mirror window coordinates and dimensions."""
+        self.mirror_window_x = None
+        self.mirror_window_y = None
+        self.mirror_window_width = None
+        self.mirror_window_height = None
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize configuration to a JSON-compatible dictionary."""
@@ -260,6 +280,7 @@ class AppConfig:
             "last_ip": self.last_ip,
             "last_device_serial": self.last_device_serial,
             "wireless_history": self.wireless_history,
+            "remember_window_geometry": self.remember_window_geometry,
             "mirror_window_x": self.mirror_window_x,
             "mirror_window_y": self.mirror_window_y,
             "mirror_window_width": self.mirror_window_width,
@@ -342,6 +363,7 @@ class AppConfig:
             last_ip=last_ip,
             last_device_serial=str(data.get("last_device_serial", "") or "").strip(),
             wireless_history=history[:MAX_WIRELESS_HISTORY],
+            remember_window_geometry=bool(data.get("remember_window_geometry", True)),
             mirror_window_x=normalize_optional_int(data.get("mirror_window_x"), min_val=-16000, max_val=32000),
             mirror_window_y=normalize_optional_int(data.get("mirror_window_y"), min_val=-16000, max_val=32000),
             mirror_window_width=normalize_optional_int(data.get("mirror_window_width"), min_val=160, max_val=16000),

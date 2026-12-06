@@ -58,6 +58,8 @@ WINEVENT_OUTOFCONTEXT = 0x0000
 WINEVENT_SKIPOWNPROCESS = 0x0002
 OBJID_WINDOW = 0
 
+MONITOR_DEFAULTTONULL = 0
+MONITOR_DEFAULTTOPRIMARY = 1
 MONITOR_DEFAULTTONEAREST = 2
 ALTERNATE = 1
 
@@ -69,11 +71,31 @@ DWMWCP_DONOTROUND = 1
 DWMWCP_ROUND = 2
 
 # Aspect-ratio snap & Win+D restore fade tuning
-ASPECT_TOLERANCE = 0.012        # 1.2% tolerance handles 16px hardware codec alignment
+ASPECT_MAX_PIXEL_ERR = 2.0      # Snap whenever width/height deviates by > 2 physical px
+ASPECT_TOLERANCE = 0.0025       # Secondary relative tolerance (< 0.25%)
 ASPECT_SNAP_DEBOUNCE_MS = 120   # Settle delay after external AltSnap drag finishes
+ROTATION_RESYNC_MS = 70         # Brief settle delay after scrcpy rotates its own window
 RESTORE_MIN_DELAY_SEC = 0.24    # Covers Win10 ~180-240ms restore/Win+D animation
 RESTORE_MAX_WAIT_SEC = 0.45     # Upper bound so restore never stalls
 FADE_DURATION_SEC = 0.105       # ~105ms silky 0 -> 255 cubic ease-out fade-in
+
+
+def _aspect_pixel_error(width: int, height: int, target_ar: float) -> float:
+    """Return physical pixel error from `target_ar` (min across width and height adjustments)."""
+    if width <= 0 or height <= 0 or target_ar <= 0.05:
+        return 0.0
+    err_h = abs(float(height) - (float(width) / target_ar))
+    err_w = abs(float(width) - (float(height) * target_ar))
+    return min(err_w, err_h)
+
+
+def _needs_aspect_snap(width: int, height: int, target_ar: float) -> bool:
+    """Return True when window aspect deviates enough to produce visible black bars (> 2px)."""
+    if width <= 0 or height <= 0 or target_ar <= 0.05:
+        return False
+    cur_ar = float(width) / float(height)
+    rel_err = abs(cur_ar - target_ar) / target_ar
+    return _aspect_pixel_error(width, height, target_ar) > ASPECT_MAX_PIXEL_ERR and rel_err > ASPECT_TOLERANCE
 
 
 class _RECT(ctypes.Structure):
@@ -295,7 +317,12 @@ def clamp_mirror_rect_to_monitors(
     *,
     borderless: bool = True,
 ) -> tuple[int | None, int | None, int | None, int | None]:
-    """Clamp remembered physical mirror client-area geometry safely onto connected monitors."""
+    """Clamp remembered physical mirror client-area geometry safely onto connected monitors.
+
+    If saved `(x, y)` no longer intersects ANY connected monitor (e.g., an external display
+    was unplugged), `(x, y)` gracefully falls back to `(None, None)` so scrcpy centers on the
+    primary display instead of opening off-screen or jammed against an edge.
+    """
     has_size = w is not None and h is not None and int(w) >= 160 and int(h) >= 160
     has_pos = x is not None and y is not None
     if not has_size and not has_pos:
@@ -314,7 +341,19 @@ def clamp_mirror_rect_to_monitors(
     probe_x = rx if rx is not None else 100
     probe_y = ry if ry is not None else 100
     probe = _RECT(probe_x, probe_y, probe_x + probe_w, probe_y + probe_h)
-    hmon = _user32.MonitorFromRect(ctypes.byref(probe), MONITOR_DEFAULTTONEAREST)
+
+    if has_pos:
+        hmon_exact = _user32.MonitorFromRect(ctypes.byref(probe), MONITOR_DEFAULTTONULL)
+        if not hmon_exact:
+            # Saved coordinates are completely outside all connected displays -> fall back to center
+            rx = None
+            ry = None
+            hmon = _user32.MonitorFromRect(ctypes.byref(probe), MONITOR_DEFAULTTOPRIMARY)
+        else:
+            hmon = hmon_exact
+    else:
+        hmon = _user32.MonitorFromRect(ctypes.byref(probe), MONITOR_DEFAULTTOPRIMARY)
+
     if not hmon:
         return (rx, ry, rw, rh)
 
@@ -556,9 +595,12 @@ class WindowRounder(QObject):
         self._fg_hook: int | None = None
         self._fg_cb_ref = None
 
-        # True video aspect ratio (from scrcpy texture log, or first valid attach rect fallback)
+        # True visible video aspect ratio (never polluted by hardware-padded D3D11VA surfaces)
         self._true_aspect: float | None = None
         self._fallback_aspect: float | None = None
+        self._device_screen_size: tuple[int, int] | None = None
+        self._hw_tex_events: int = 0
+        self._expected_hw_landscape: bool | None = None
         self._last_good_rect: tuple[int, int, int, int] | None = None
         self._last_valid_client_rect: tuple[int, int, int, int] | None = None
 
@@ -579,6 +621,10 @@ class WindowRounder(QObject):
         self._snap_timer = QTimer(self)
         self._snap_timer.setSingleShot(True)
         self._snap_timer.timeout.connect(self._on_aspect_snap_timeout)
+
+        self._rotation_timer = QTimer(self)
+        self._rotation_timer.setSingleShot(True)
+        self._rotation_timer.timeout.connect(self._on_rotation_resync_timeout)
 
         self._restore_timer = QTimer(self)
         self._restore_timer.setInterval(25)
@@ -665,23 +711,172 @@ class WindowRounder(QObject):
             self._last_valid_client_rect = crect
             self.mirror_geometry_changed.emit(*crect)
 
-    def set_true_aspect_ratio(self, tex_width: int, tex_height: int) -> None:
-        """Update authoritative phone video aspect ratio from scrcpy texture telemetry."""
+    def _refine_aspect_with_device(self, raw_ar: float) -> float:
+        """Refine an integer-rounded client AR with exact ADB screen ratio when within 0.8%."""
+        if raw_ar <= 0.05:
+            return raw_ar
+        if self._device_screen_size is not None:
+            dw, dh = self._device_screen_size
+            if dw > 0 and dh > 0:
+                hi, lo = float(max(dw, dh)), float(min(dw, dh))
+                dev_ar = (hi / lo) if raw_ar >= 1.0 else (lo / hi)
+                if abs(raw_ar - dev_ar) / dev_ar <= 0.008:
+                    return dev_ar
+        return raw_ar
+
+    def set_true_aspect_ratio(
+        self,
+        tex_width: int,
+        tex_height: int,
+        *,
+        is_hw_padded: bool = False,
+    ) -> None:
+        """Handle scrcpy texture telemetry without letting hardware-padded surfaces pollute AR.
+
+        - `is_hw_padded=False` (unpadded `Texture: WxH`): authoritative exact visible frame size.
+        - `is_hw_padded=True` (`Texture (D3D11VA): WxH` etc.): GPU surface is padded to 16/64/128px
+          hardware stride (e.g. 2560x1792 for 2520x1680 HEVC), so NEVER adopt `tex_width/tex_height`!
+          Instead use subsequent events as rotation/resize triggers to re-read scrcpy's exact
+          unpadded client aspect ratio (which scrcpy itself sets via SDL_SetWindowSize).
+        """
         if tex_width <= 0 or tex_height <= 0:
             return
-        ar = float(tex_width) / float(tex_height)
-        self._true_aspect = ar
-        self._resizer.set_true_aspect_ratio(ar)
+
+        if not is_hw_padded:
+            ar = float(tex_width) / float(tex_height)
+            self._true_aspect = ar
+            self._resizer.set_true_aspect_ratio(ar)
+            self._rotation_timer.stop()
+            if (
+                self._borderless
+                and self._hwnd
+                and not self._resizer.is_dragging
+                and not self._restore_pending
+                and not self._needs_restore_sync
+                and IS_WINDOWS
+                and _user32.IsWindow(self._hwnd)
+            ):
+                self._calibrate_hwnd_aspect_now(self._hwnd)
+            return
+
+        # Hardware-padded surface (D3D11VA / VA-API / VideoToolbox)
+        self._hw_tex_events += 1
+        hw_is_landscape = tex_width >= tex_height
+        prev_ar = self._true_aspect or self._fallback_aspect
+        flipped = prev_ar is not None and (hw_is_landscape != (prev_ar >= 1.0))
+
+        if self._hw_tex_events == 1 and not flipped:
+            # Startup D3D11VA surface creation: scrcpy already opened with exact unpadded client AR.
+            if self._true_aspect is None and self._hwnd and IS_WINDOWS and _user32.IsWindow(self._hwnd):
+                crect = _get_client_screen_rect(self._hwnd)
+                if crect is not None and crect[2] >= 40 and crect[3] >= 40:
+                    ar = self._refine_aspect_with_device(crect[2] / float(crect[3]))
+                    self._true_aspect = ar
+                    self._resizer.set_true_aspect_ratio(ar)
+            return
+
+        # Subsequent hardware surface recreation (phone portrait <-> landscape rotation / display change)
+        self._snap_timer.stop()
+        self._expected_hw_landscape = hw_is_landscape
+        if flipped and prev_ar is not None and prev_ar > 0.05:
+            inv_ar = self._refine_aspect_with_device(1.0 / prev_ar)
+            self._true_aspect = inv_ar
+            self._resizer.set_true_aspect_ratio(inv_ar)
+        self._rotation_timer.start(ROTATION_RESYNC_MS)
+
+    def notify_orientation_changed(self) -> None:
+        """Re-sample scrcpy's exact client aspect ratio after display rotation (e.g. LCtrl+arrows)."""
+        if not self._borderless:
+            return
+        self._snap_timer.stop()
+        self._expected_hw_landscape = None
+        self._rotation_timer.start(ROTATION_RESYNC_MS)
+
+    def _on_rotation_resync_timeout(self) -> None:
         if (
-            self._borderless
-            and self._hwnd
-            and not self._resizer.is_dragging
-            and not self._restore_pending
-            and not self._needs_restore_sync
-            and IS_WINDOWS
-            and _user32.IsWindow(self._hwnd)
+            not self._borderless
+            or not self._hwnd
+            or self._resizer.is_dragging
+            or self._restore_pending
+            or self._needs_restore_sync
+            or not IS_WINDOWS
+            or not _user32.IsWindow(self._hwnd)
         ):
-            self._snap_timer.start(140)
+            return
+        if _is_target_hidden_state(self._hwnd):
+            return
+        wrect = _RECT()
+        if not _user32.GetWindowRect(self._hwnd, ctypes.byref(wrect)):
+            return
+        if _is_fullscreen_or_maximized(self._hwnd, wrect):
+            return
+        crect = _get_client_screen_rect(self._hwnd)
+        if crect is None or crect[2] < 40 or crect[3] < 40:
+            return
+
+        cw, ch = crect[2], crect[3]
+        raw_ar = float(cw) / float(ch)
+        if self._expected_hw_landscape is not None and ((raw_ar >= 1.0) != self._expected_hw_landscape):
+            # scrcpy hasn't finished resizing to the new orientation yet; calibrate with inverted AR
+            target_ar = self._true_aspect or self._fallback_aspect
+            if target_ar is not None:
+                self._calibrate_hwnd_aspect_now(self._hwnd)
+            return
+
+        refined_ar = self._refine_aspect_with_device(raw_ar)
+        self._true_aspect = refined_ar
+        self._resizer.set_true_aspect_ratio(refined_ar)
+        self._last_good_rect = crect
+        self._expected_hw_landscape = None
+        if _needs_aspect_snap(cw, ch, refined_ar):
+            self._calibrate_hwnd_aspect_now(self._hwnd)
+        else:
+            self._apply_to_hwnd(self._hwnd, force=True)
+
+    def _calibrate_hwnd_aspect_now(self, hwnd: int) -> None:
+        """Immediately snap `hwnd` to `self._true_aspect` if deviation exceeds 2px."""
+        if (
+            not self._borderless
+            or not hwnd
+            or self._resizer.is_dragging
+            or self._restore_pending
+            or self._needs_restore_sync
+            or not IS_WINDOWS
+            or _is_target_hidden_state(hwnd)
+        ):
+            return
+        rect = _RECT()
+        if not _user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+            return
+        if _is_fullscreen_or_maximized(hwnd, rect):
+            return
+        width = int(rect.right - rect.left)
+        height = int(rect.bottom - rect.top)
+        target_ar = self._true_aspect or self._fallback_aspect
+        if target_ar is None or not _needs_aspect_snap(width, height, target_ar):
+            return
+
+        cur_rect = (int(rect.left), int(rect.top), width, height)
+        work_rect = _get_work_area_for_hwnd(hwnd)
+        nx, ny, nw, nh = compute_snapped_rect(
+            self._last_good_rect,
+            cur_rect,
+            target_ar,
+            work_rect,
+            min_short=MIN_SHORT_EDGE_PX,
+        )
+        if (nx, ny, nw, nh) != cur_rect:
+            _user32.SetWindowPos(
+                hwnd,
+                0,
+                nx,
+                ny,
+                nw,
+                nh,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+            self._last_good_rect = (nx, ny, nw, nh)
+            self._apply_to_hwnd(hwnd, force=True)
 
     def attach(
         self,
@@ -693,6 +888,7 @@ class WindowRounder(QObject):
         window_glow: bool = False,
         *,
         borderless: bool = True,
+        device_screen_size: tuple[int, int] | None = None,
     ) -> None:
         """Monitor a borderless scrcpy `pid` and manage G2 corners, bezel, glow, and 8-way resize.
 
@@ -711,6 +907,9 @@ class WindowRounder(QObject):
         self._mode = "native" if (mode == "native" and is_win11_or_newer()) else "custom"
         self._smooth_bezel = bool(smooth_bezel)
         self._window_glow = bool(window_glow)
+        self._device_screen_size = device_screen_size
+        self._hw_tex_events = 0
+        self._expected_hw_landscape = None
         self._last_rgn_state = None
 
         # Hook 1: Scoped strictly to scrcpy PID (movesize/minimize/show/hide/move/resize)
@@ -775,6 +974,7 @@ class WindowRounder(QObject):
         """Unhook WinEventHooks, destroy bezel/glow & resize overlays, and release references cleanly."""
         self._poll_timer.stop()
         self._snap_timer.stop()
+        self._rotation_timer.stop()
         self._restore_timer.stop()
         self._fade_timer.stop()
         self._bezel.destroy()
@@ -799,6 +999,9 @@ class WindowRounder(QObject):
         self._track_geometry_only = False
         self._true_aspect = None
         self._fallback_aspect = None
+        self._device_screen_size = None
+        self._hw_tex_events = 0
+        self._expected_hw_landscape = None
         self._last_good_rect = None
         self._last_valid_client_rect = None
         self._needs_restore_sync = False
@@ -923,8 +1126,7 @@ class WindowRounder(QObject):
             return
 
         cur_rect = (int(rect.left), int(rect.top), width, height)
-        cur_ar = float(width) / float(height)
-        if abs(cur_ar - target_ar) / target_ar <= ASPECT_TOLERANCE:
+        if not _needs_aspect_snap(width, height, target_ar):
             self._last_good_rect = cur_rect
             return
 
@@ -1192,17 +1394,36 @@ class WindowRounder(QObject):
         else:
             overlay_r = 0
 
-        # Seed fallback aspect ratio from initial un-distorted window (never overwrite once set)
+        # Seed authoritative aspect ratio from scrcpy's own initial unpadded client size
+        # (refined with exact ADB device ratio when within 0.8%) and detect external distortions.
         if not fullscreen and not self._resizer.is_dragging:
             if self._fallback_aspect is None:
-                self._fallback_aspect = float(width) / float(height)
+                init_ar = self._refine_aspect_with_device(float(width) / float(height))
+                self._fallback_aspect = init_ar
                 if self._true_aspect is None:
-                    self._resizer.set_true_aspect_ratio(self._fallback_aspect)
+                    self._true_aspect = init_ar
+                    self._resizer.set_true_aspect_ratio(init_ar)
 
             target_ar = self._true_aspect or self._fallback_aspect
             if target_ar is not None and target_ar > 0.05:
                 cur_ar = float(width) / float(height)
-                if abs(cur_ar - target_ar) / target_ar <= ASPECT_TOLERANCE:
+                # Detect spontaneous portrait <-> landscape rotation by scrcpy itself (1/ar flip with no button held)
+                mouse_down = bool(
+                    (_user32.GetAsyncKeyState(VK_RBUTTON) & 0x8000)
+                    or (_user32.GetAsyncKeyState(VK_LBUTTON) & 0x8000)
+                )
+                inv_ar = 1.0 / target_ar
+                if (
+                    not mouse_down
+                    and abs(target_ar - 1.0) > 0.08
+                    and abs(cur_ar - inv_ar) / inv_ar <= 0.015
+                ):
+                    new_ar = self._refine_aspect_with_device(cur_ar)
+                    self._true_aspect = new_ar
+                    self._resizer.set_true_aspect_ratio(new_ar)
+                    self._last_good_rect = (int(rect.left), int(rect.top), width, height)
+                    self._snap_timer.stop()
+                elif not _needs_aspect_snap(width, height, target_ar):
                     self._last_good_rect = (int(rect.left), int(rect.top), width, height)
                 else:
                     # Externally stretched (e.g. AltSnap Alt+RMB) -> debounce snap after release

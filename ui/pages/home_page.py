@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt, Signal
+from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QFrame,
     QGraphicsOpacityEffect,
@@ -62,6 +62,8 @@ class HomePage(QWidget):
     preset_selected = Signal(str)
     params_changed = Signal()
     av1_selected_notice = Signal()
+    screen_off_enabled_notice = Signal()
+    reset_window_geometry_requested = Signal()
     rounded_corners_changed = Signal(bool, int, str, bool, bool)  # enabled, radius, style, smooth_bezel, window_glow
     altsnap_toggled = Signal(bool)
     start_mirror_requested = Signal()
@@ -238,9 +240,23 @@ class HomePage(QWidget):
 
         pos_col = QVBoxLayout()
         pos_col.setSpacing(4)
+        pos_hdr = QHBoxLayout()
+        pos_hdr.setContentsMargins(0, 0, 0, 0)
+        pos_hdr.setSpacing(4)
         self._pos_label = QLabel("", self._video_card)
         self._pos_label.setObjectName("RowDesc")
-        pos_col.addWidget(self._pos_label)
+        pos_hdr.addWidget(self._pos_label, 0, Qt.AlignVCenter)
+        pos_hdr.addStretch(1)
+
+        self._reset_geo_btn = TransparentToolButton(FluentIcon.ROTATE, self._video_card)
+        self._reset_geo_btn.setFixedSize(18, 18)
+        self._reset_geo_btn.setIconSize(QSize(11, 11))
+        self._reset_geo_btn.setFocusPolicy(Qt.NoFocus)
+        self._reset_geo_btn.setCursor(Qt.PointingHandCursor)
+        self._reset_geo_btn.setVisible(False)
+        self._reset_geo_btn.clicked.connect(self.reset_window_geometry_requested.emit)
+        pos_hdr.addWidget(self._reset_geo_btn, 0, Qt.AlignVCenter)
+        pos_col.addLayout(pos_hdr)
 
         self._pos_chips = ChoiceChipGroup(chip_style="pill", equal_stretch=True, spacing=4, parent=self._video_card)
         for pos_key in POSITION_OPTIONS:
@@ -475,8 +491,15 @@ class HomePage(QWidget):
         finally:
             self._syncing_ui = False
 
+        self.sync_window_geometry_indicator()
         self._refresh_preset_highlight()
         self._update_footer_summary()
+
+    def sync_window_geometry_indicator(self) -> None:
+        show_reset = bool(
+            self._config.remember_window_geometry and self._config.has_saved_mirror_geometry()
+        )
+        self._reset_geo_btn.setVisible(show_reset)
 
     def set_altsnap_available(self, available: bool) -> None:
         self._altsnap_available = available
@@ -551,6 +574,8 @@ class HomePage(QWidget):
         self._video_card.set_title(t("video_card_title"))
         self._res_label.setText(t("lbl_resolution"))
         self._pos_label.setText(t("lbl_position"))
+        self._reset_geo_btn.setToolTip(t("home_reset_geo_tooltip"))
+        self.sync_window_geometry_indicator()
         self._pos_chips.set_option_text("center", t("pos_center"))
         self._pos_chips.set_option_text("top-left", t("pos_top_left"))
         self._pos_chips.set_option_text("top-right", t("pos_top_right"))
@@ -567,6 +592,9 @@ class HomePage(QWidget):
         self._controls_card.set_title(t("behavior_card_title"))
         self._sw_borderless.set_texts(t("sw_borderless"), t("sw_borderless_desc"))
         self._sw_screen_off.set_texts(t("sw_screen_off"), t("sw_screen_off_desc"))
+        screen_off_tip = t("sw_screen_off_tooltip")
+        self._sw_screen_off.setToolTip(screen_off_tip)
+        self._sw_screen_off.switch.setToolTip(screen_off_tip)
         self._sw_stay_awake.set_texts(t("sw_stay_awake"), t("sw_stay_awake_desc"))
         self._update_altsnap_copy()
 
@@ -843,16 +871,20 @@ class HomePage(QWidget):
         self._config.mirror_window_x = None
         self._config.mirror_window_y = None
         self._config.user_has_custom_settings = True
+        self.sync_window_geometry_indicator()
         self.params_changed.emit()
 
     def _on_behavior_changed(self, _checked: bool) -> None:
         if self._syncing_ui:
             return
+        was_screen_off = bool(self._config.screen_off)
         self._config.borderless = self._sw_borderless.is_checked()
         self._config.screen_off = self._sw_screen_off.is_checked()
         self._config.stay_awake = self._sw_stay_awake.is_checked()
         self._config.user_has_custom_settings = True
         self._sync_corner_enabled_state(animate=True)
+        if not was_screen_off and self._config.screen_off:
+            self.screen_off_enabled_notice.emit()
         self.params_changed.emit()
 
     def _on_altsnap_switch_toggled(self, checked: bool) -> None:

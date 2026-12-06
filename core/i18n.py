@@ -144,12 +144,39 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "sw_screen_off": {"zh": "启动即熄屏", "en": "Turn Screen Off"},
     "sw_screen_off_desc": {
-        "zh": "省电防烧屏 · 锁屏建议 LCtrl+O",
-        "en": "Save OLED · unlock via LCtrl+O",
+        "zh": "限无密码/已解锁（设密码易黑屏）",
+        "en": "No-PIN/unlocked (PIN blanks)",
+    },
+    "sw_screen_off_tooltip": {
+        "zh": (
+            "说明：若设备设有锁屏密码，锁屏输入密码界面受 Android 系统安全保护（FLAG_SECURE）限制，"
+            "电脑投屏画面会自动变黑；此时若同时开启「启动即熄屏」，会导致手机与电脑双双黑屏。\n"
+            "建议：仅适用于无锁屏密码或投屏前已解锁的设备；有密码设备建议保持关闭，解锁后再按 LCtrl + O 手动熄屏。\n"
+            "救场：如不慎遇到双黑屏，按 LCtrl + Shift + O 可立即重新点亮手机屏幕（或直接按手机实体电源键）。"
+        ),
+        "en": (
+            "Note: On devices with a lock screen PIN/password, Android's FLAG_SECURE blanks the mirrored window "
+            "during unlock; enabling Turn Screen Off can leave both phone and PC screens black.\n"
+            "Recommended: Use only on no-PIN or already-unlocked devices. For PIN-locked devices, keep this off "
+            "and press LCtrl + O after unlocking.\n"
+            "Recovery: Press LCtrl + Shift + O (or the phone's Power button) anytime to turn the screen back on."
+        ),
+    },
+    "screen_off_warning_title": {
+        "zh": "启动即熄屏 · 双黑屏防坑提示",
+        "en": "Turn Screen Off · Black-Screen Notice",
     },
     "screen_off_warning": {
-        "zh": "若手机设有锁屏密码，启动即熄屏可能导致无法显示解锁画面。建议关闭此项，连接后按 LCtrl + O 手动熄屏。",
-        "en": "If your phone has a lock screen password, the unlock UI may not appear. Consider keeping this off and pressing LCtrl + O once connected.",
+        "zh": (
+            "有锁屏密码的设备在锁屏输入密码时会触发系统黑屏保护，开启此项易致手机与电脑双双黑屏。"
+            "仅建议无密码或已解锁设备使用；有密码设备建议关闭并在解锁后按 LCtrl+O 熄屏。"
+            "遇双黑屏可按 LCtrl+Shift+O 立即亮屏。"
+        ),
+        "en": (
+            "PIN-locked devices blank the unlock UI under Android security, so enabling this can cause both screens "
+            "to go black. Best for unlocked/no-PIN devices, or keep off and press LCtrl+O after unlocking. "
+            "Press LCtrl+Shift+O anytime to wake the screen."
+        ),
     },
     "sw_stay_awake": {"zh": "保持常亮", "en": "Stay Awake"},
     "sw_stay_awake_desc": {
@@ -167,18 +194,44 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "sw_show_log": {"zh": "投屏时切换至实时监控", "en": "Switch to Live Monitor on Start"},
     "sw_show_log_desc": {
-        "zh": "关闭后进入纯净模式：投屏启动时自动隐藏主窗口，结束后恢复",
-        "en": "Disable for Pure Mode: hides launcher window during mirroring and restores on exit",
+        "zh": "关闭后自动隐藏主窗口（纯净模式），结束恢复",
+        "en": "Off = Pure Mode (hide launcher while mirroring)",
     },
     "sw_print_fps": {"zh": "开启实时 FPS 性能统计", "en": "Print Live FPS Telemetry"},
     "sw_print_fps_desc": {
-        "zh": "向 Scrcpy 传入 --print-fps，在监控页实时展示当前渲染帧率",
-        "en": "Pass --print-fps to scrcpy and display real-time FPS on the Monitor page",
+        "zh": "传入 --print-fps，在日志页实时监控渲染帧率",
+        "en": "Pass --print-fps to monitor live rendering FPS",
     },
     "sw_auto_exit": {"zh": "投屏关闭后退出启动器", "en": "Exit Launcher When Mirror Closes"},
     "sw_auto_exit_desc": {
-        "zh": "关闭手机投屏窗口后自动保存配置并彻底退出本程序",
-        "en": "Automatically save settings and quit this launcher once mirroring ends",
+        "zh": "关闭投屏窗口后自动保存设置并彻底退出程序",
+        "en": "Save settings & quit when mirror closes",
+    },
+    "sw_remember_geo": {"zh": "记忆窗口大小与位置", "en": "Remember Window Size & Position"},
+    "sw_remember_geo_desc": {
+        "zh": "记住上次投屏尺寸与坐标；关闭则按默认启动",
+        "en": "Recall last size & position; off uses default",
+    },
+    "btn_reset_window_geo": {"zh": "恢复默认", "en": "Reset Default"},
+    "window_geo_saved_status": {
+        "zh": "已记忆：{w}×{h}（坐标 {x}, {y}）",
+        "en": "Saved: {w}×{h} at ({x}, {y})",
+    },
+    "window_geo_saved_size_only": {
+        "zh": "已记忆尺寸：{w}×{h}（位置按预设）",
+        "en": "Saved size: {w}×{h} (preset position)",
+    },
+    "window_geo_default_status": {
+        "zh": "当前为默认窗口大小与居中位置",
+        "en": "Currently using default size & centered position",
+    },
+    "home_reset_geo_tooltip": {
+        "zh": "当前已记忆上次投屏窗口位置与大小，点击一键恢复默认",
+        "en": "Remembered mirror window size & position active — click to reset to default",
+    },
+    "toast_window_geo_reset": {
+        "zh": "已恢复默认投屏窗口大小与位置",
+        "en": "Mirror window size & position reset to default",
     },
     # Home Page - Sticky Bottom Bar
     "btn_start_mirror": {"zh": "开始投屏", "en": "Start Mirroring"},
@@ -257,7 +310,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "status_idle": {"zh": "空闲等待", "en": "Idle"},
     "status_running": {"zh": "运行中", "en": "Running"},
     "fps_disabled_hint": {"zh": "未开启 --print-fps", "en": "--print-fps off"},
+    "fps_ready_idle_hint": {"zh": "已开启 --print-fps · 等待推流", "en": "--print-fps on · Idle"},
     "fps_waiting_hint": {"zh": "等待帧率上报", "en": "Waiting for frames"},
+    "fps_monitoring_hint": {"zh": "实时监控中 (--print-fps)", "en": "Live (--print-fps)"},
     "log_console_title": {"zh": "控制台输出", "en": "Console Output"},
     "log_auto_scroll": {"zh": "自动滚动", "en": "Auto-scroll"},
     "log_copied_toast": {"zh": "已复制全部日志到剪贴板", "en": "Logs copied to clipboard"},
@@ -464,6 +519,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "zh": "[INFO] 正在停止当前投屏会话...",
         "en": "[INFO] Stopping active mirroring session...",
     },
+    "log_handshake_auto_retry": {
+        "zh": "[INFO] 检测到连接握手错位，正在清理残留隧道并自动重连...",
+        "en": "[INFO] Stream handshake mismatch detected; cleaning stale tunnel and auto-reconnecting...",
+    },
     "log_scrcpy_pure_mode": {
         "zh": "[INFO] 纯净模式：主窗口已自动隐藏，关闭投屏窗口后将自动恢复。",
         "en": "[INFO] Pure Mode: Launcher hidden; it will restore once the mirror window closes.",
@@ -504,6 +563,26 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": (
             "[!] Diagnostic (Exit Code 1): Startup failed or encoder/parameter unsupported.\n"
             "    Try switching Video Codec to H.264 or lowering resolution (e.g. 1080P)."
+        ),
+    },
+    "diag_code_1_h264": {
+        "zh": (
+            "[!] 诊断（退出代码 1）：H.264 投屏启动失败或当前分辨率/帧率参数不被设备支持。\n"
+            "    建议尝试降低最大分辨率（如 1080P）或帧率上限（如 60 fps），并检查手机端 USB 调试权限。"
+        ),
+        "en": (
+            "[!] Diagnostic (Exit Code 1): H.264 mirroring failed to start or resolution/FPS unsupported.\n"
+            "    Try lowering Max Resolution (e.g. 1080P) or Max FPS (e.g. 60 fps), and verify USB Debugging permissions."
+        ),
+    },
+    "diag_code_1_handshake": {
+        "zh": (
+            "[!] 诊断（退出代码 1）：ADB 隧道 / 流握手错位（通常由快速重启或残留连接引起）。\n"
+            "    建议重新点击「开始投屏」，或短暂重新插拔 USB 数据线后再试。"
+        ),
+        "en": (
+            "[!] Diagnostic (Exit Code 1): ADB tunnel / stream handshake mismatch (typically caused by rapid restart or stale socket).\n"
+            "    Try clicking 'Start Mirroring' again or briefly replugging the USB cable."
         ),
     },
     "diag_code_2": {
@@ -573,7 +652,8 @@ TUTORIAL_PAGES: dict[str, list[dict[str, str]]] = {
             "content": (
                 "为避免与 AltSnap 拖拽冲突，投屏修饰键已统一设为左侧 Ctrl (LCtrl)：\n\n"
                 "• LCtrl + F ：切换全屏模式\n"
-                "• LCtrl + O ：关闭手机屏幕（仅熄屏，不影响投屏）\n"
+                "• LCtrl + O ：关闭手机屏幕（有锁屏密码建议解锁后再按，避免双黑屏）\n"
+                "• LCtrl + Shift + O ：立即重新点亮手机屏幕（遇双黑屏时快速救场）\n"
                 "• LCtrl + P ：点亮 / 休眠电源键\n"
                 "• LCtrl + H ：返回手机桌面 (Home)\n"
                 "• 拖拽四边 / 四角 ：无边框模式下自由等比缩放投屏窗口\n"
@@ -618,7 +698,8 @@ TUTORIAL_PAGES: dict[str, list[dict[str, str]]] = {
             "content": (
                 "Shortcut modifier is bound to Left Ctrl (LCtrl) to avoid conflicts with AltSnap:\n\n"
                 "• LCtrl + F : Toggle Fullscreen\n"
-                "• LCtrl + O : Turn phone screen off while mirroring\n"
+                "• LCtrl + O : Turn phone screen off (recommended after unlocking PIN-locked devices)\n"
+                "• LCtrl + Shift + O : Turn phone screen back on (quick recovery from dual black screen)\n"
                 "• LCtrl + P : Power / Wake screen\n"
                 "• LCtrl + H : Navigate Home\n"
                 "• Drag edges / corners : Proportionally resize the borderless mirror window\n"
