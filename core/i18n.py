@@ -185,8 +185,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "sw_altsnap": {"zh": "AltSnap 拖拽辅助", "en": "AltSnap Drag Assist"},
     "sw_altsnap_desc": {
-        "zh": "静默联动无边框自由拖拽",
-        "en": "Silent Alt + drag helper",
+        "zh": "静默联动 Alt+左键拖动移动",
+        "en": "Silent Alt + Left-click move",
     },
     "sw_altsnap_missing": {
         "zh": "未检测到 tools/AltSnap.exe（已静默降级）",

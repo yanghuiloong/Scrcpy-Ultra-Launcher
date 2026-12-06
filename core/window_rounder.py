@@ -44,7 +44,6 @@ SWP_NOACTIVATE = 0x0010
 SWP_NOOWNERZORDER = 0x0200
 
 VK_LBUTTON = 0x01
-VK_RBUTTON = 0x02
 
 EVENT_SYSTEM_FOREGROUND = 0x0003
 EVENT_SYSTEM_MOVESIZESTART = 0x000A
@@ -70,10 +69,9 @@ DWMWCP_DEFAULT = 0
 DWMWCP_DONOTROUND = 1
 DWMWCP_ROUND = 2
 
-# Aspect-ratio snap & Win+D restore fade tuning
-ASPECT_MAX_PIXEL_ERR = 2.0      # Snap whenever width/height deviates by > 2 physical px
+# Aspect-ratio calibration & Win+D restore fade tuning
+ASPECT_MAX_PIXEL_ERR = 2.0      # Calibrate whenever width/height deviates by > 2 physical px
 ASPECT_TOLERANCE = 0.0025       # Secondary relative tolerance (< 0.25%)
-ASPECT_SNAP_DEBOUNCE_MS = 120   # Settle delay after external AltSnap drag finishes
 ROTATION_RESYNC_MS = 70         # Brief settle delay after scrcpy rotates its own window
 RESTORE_MIN_DELAY_SEC = 0.24    # Covers Win10 ~180-240ms restore/Win+D animation
 RESTORE_MAX_WAIT_SEC = 0.45     # Upper bound so restore never stalls
@@ -618,10 +616,6 @@ class WindowRounder(QObject):
         self._poll_timer = QTimer(self)
         self._poll_timer.timeout.connect(self._on_poll_tick)
 
-        self._snap_timer = QTimer(self)
-        self._snap_timer.setSingleShot(True)
-        self._snap_timer.timeout.connect(self._on_aspect_snap_timeout)
-
         self._rotation_timer = QTimer(self)
         self._rotation_timer.setSingleShot(True)
         self._rotation_timer.timeout.connect(self._on_rotation_resync_timeout)
@@ -776,7 +770,6 @@ class WindowRounder(QObject):
             return
 
         # Subsequent hardware surface recreation (phone portrait <-> landscape rotation / display change)
-        self._snap_timer.stop()
         self._expected_hw_landscape = hw_is_landscape
         if flipped and prev_ar is not None and prev_ar > 0.05:
             inv_ar = self._refine_aspect_with_device(1.0 / prev_ar)
@@ -788,7 +781,6 @@ class WindowRounder(QObject):
         """Re-sample scrcpy's exact client aspect ratio after display rotation (e.g. LCtrl+arrows)."""
         if not self._borderless:
             return
-        self._snap_timer.stop()
         self._expected_hw_landscape = None
         self._rotation_timer.start(ROTATION_RESYNC_MS)
 
@@ -973,7 +965,6 @@ class WindowRounder(QObject):
     def detach(self) -> None:
         """Unhook WinEventHooks, destroy bezel/glow & resize overlays, and release references cleanly."""
         self._poll_timer.stop()
-        self._snap_timer.stop()
         self._rotation_timer.stop()
         self._restore_timer.stop()
         self._fade_timer.stop()
@@ -1019,7 +1010,6 @@ class WindowRounder(QObject):
     def _enter_hidden_state(self) -> None:
         """Immediately hide all overlays on minimize/hide/cloak/Win+D and arm restore sync."""
         self._restore_timer.stop()
-        self._snap_timer.stop()
         self._hide_overlays()
         self._needs_restore_sync = True
         self._restore_pending = False
@@ -1087,70 +1077,6 @@ class WindowRounder(QObject):
             self._bezel.set_master_alpha(255)
             self._fade_timer.stop()
 
-    def _on_aspect_snap_timeout(self) -> None:
-        """Snap an externally distorted borderless window (e.g. AltSnap Alt+RMB) back to true AR."""
-        if (
-            not self._borderless
-            or not self._hwnd
-            or self._resizer.is_dragging
-            or self._restore_pending
-            or self._needs_restore_sync
-            or not IS_WINDOWS
-        ):
-            return
-
-        # Never fight AltSnap while user is still holding RMB or LMB during a drag
-        if (_user32.GetAsyncKeyState(VK_RBUTTON) & 0x8000) or (
-            _user32.GetAsyncKeyState(VK_LBUTTON) & 0x8000
-        ):
-            self._snap_timer.start(80)
-            return
-
-        hwnd = self._hwnd
-        if _is_target_hidden_state(hwnd):
-            return
-
-        rect = _RECT()
-        if not _user32.GetWindowRect(hwnd, ctypes.byref(rect)):
-            return
-        if _is_fullscreen_or_maximized(hwnd, rect):
-            return
-
-        width = int(rect.right - rect.left)
-        height = int(rect.bottom - rect.top)
-        if width < 40 or height < 40:
-            return
-
-        target_ar = self._true_aspect or self._fallback_aspect
-        if target_ar is None or target_ar <= 0.05:
-            return
-
-        cur_rect = (int(rect.left), int(rect.top), width, height)
-        if not _needs_aspect_snap(width, height, target_ar):
-            self._last_good_rect = cur_rect
-            return
-
-        work_rect = _get_work_area_for_hwnd(hwnd)
-        nx, ny, nw, nh = compute_snapped_rect(
-            self._last_good_rect,
-            cur_rect,
-            target_ar,
-            work_rect,
-            min_short=MIN_SHORT_EDGE_PX,
-        )
-        if (nx, ny, nw, nh) != cur_rect:
-            _user32.SetWindowPos(
-                hwnd,
-                0,
-                nx,
-                ny,
-                nw,
-                nh,
-                SWP_NOZORDER | SWP_NOACTIVATE,
-            )
-            self._last_good_rect = (nx, ny, nw, nh)
-            self._apply_to_hwnd(hwnd, force=True)
-
     def _on_resizer_drag_resized(
         self,
         hwnd: int,
@@ -1162,7 +1088,6 @@ class WindowRounder(QObject):
     ) -> None:
         """Synchronously re-clip G2 corners, bezel/glow, and resize ring during & after drag."""
         if self._borderless and self._hwnd and int(hwnd) == self._hwnd:
-            self._snap_timer.stop()
             self._last_good_rect = (int(nx), int(ny), int(nw), int(nh))
             self._apply_to_hwnd(self._hwnd, force=is_final)
 
@@ -1274,7 +1199,6 @@ class WindowRounder(QObject):
         elif event == EVENT_SYSTEM_MOVESIZEEND:
             if not self._resizer.is_dragging and not self._restore_pending:
                 self._apply_to_hwnd(self._hwnd, force=False)
-                self._snap_timer.start(45)
         elif event == EVENT_OBJECT_LOCATIONCHANGE and self._resizer.is_dragging:
             # Synchronous resize callback already updated G2 rgn + bezel/glow + resizer
             return
@@ -1395,7 +1319,7 @@ class WindowRounder(QObject):
             overlay_r = 0
 
         # Seed authoritative aspect ratio from scrcpy's own initial unpadded client size
-        # (refined with exact ADB device ratio when within 0.8%) and detect external distortions.
+        # (refined with exact ADB device ratio when within 0.8%) and track phone rotations.
         if not fullscreen and not self._resizer.is_dragging:
             if self._fallback_aspect is None:
                 init_ar = self._refine_aspect_with_device(float(width) / float(height))
@@ -1408,10 +1332,7 @@ class WindowRounder(QObject):
             if target_ar is not None and target_ar > 0.05:
                 cur_ar = float(width) / float(height)
                 # Detect spontaneous portrait <-> landscape rotation by scrcpy itself (1/ar flip with no button held)
-                mouse_down = bool(
-                    (_user32.GetAsyncKeyState(VK_RBUTTON) & 0x8000)
-                    or (_user32.GetAsyncKeyState(VK_LBUTTON) & 0x8000)
-                )
+                mouse_down = bool(_user32.GetAsyncKeyState(VK_LBUTTON) & 0x8000)
                 inv_ar = 1.0 / target_ar
                 if (
                     not mouse_down
@@ -1422,12 +1343,8 @@ class WindowRounder(QObject):
                     self._true_aspect = new_ar
                     self._resizer.set_true_aspect_ratio(new_ar)
                     self._last_good_rect = (int(rect.left), int(rect.top), width, height)
-                    self._snap_timer.stop()
                 elif not _needs_aspect_snap(width, height, target_ar):
                     self._last_good_rect = (int(rect.left), int(rect.top), width, height)
-                else:
-                    # Externally stretched (e.g. AltSnap Alt+RMB) -> debounce snap after release
-                    self._snap_timer.start(ASPECT_SNAP_DEBOUNCE_MS)
 
         # 1. Update Win32 window region ONLY when size / radius / mode / enable state changes
         rgn_state = (hwnd, width, height, clamped_r, self._mode, effective_enabled, use_bezel)
@@ -1493,9 +1410,7 @@ class WindowRounder(QObject):
         # 3. Keep non-intrusive outer 8-direction resize ring synced (hidden in fullscreen)
         if not fullscreen:
             self._resizer.sync(hwnd, rect.left, rect.top, width, height, overlay_r, dpi)
-            # Avoid persisting a transient distorted AltSnap rect while aspect-snap debounce is armed
-            if not self._snap_timer.isActive() or self._last_valid_client_rect is None:
-                self._record_valid_client_rect(hwnd)
+            self._record_valid_client_rect(hwnd)
         else:
             self._resizer.hide()
 
